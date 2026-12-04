@@ -387,3 +387,9 @@ This code is also applicable to the case where one wants a completly air-gapped 
 In this case the `web_api_response` string would be prepared and delivered one for example an USB
 thumb drive, and the application then reads this response from the device and stores it in
 the `web_api_response` string.
+
+## Devolens License Server ML-DSA pilot
+
+Build with `-DCRYPTOLENS_ENABLE_ML_DSA=ON` and OpenSSL 3.5 or later. Include `<cryptolens/LicenseServerMlDsa.hpp>` and pass the response JSON, pinned public key PEM, product ID and license key to `cryptolens_io::latest::verify_local_ml_dsa_license`. On success it returns the signed license claims as JSON.
+
+Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.
