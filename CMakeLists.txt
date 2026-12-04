@@ -58,6 +58,14 @@ target_include_directories (cryptolens PRIVATE "${cryptolens_SOURCE_DIR}/include
 target_include_directories (cryptolens PRIVATE "${cryptolens_SOURCE_DIR}/third_party/ArduinoJson7")
 target_include_directories (cryptolens PUBLIC "${cryptolens_SOURCE_DIR}/include")
 
+option(CRYPTOLENS_ENABLE_ML_DSA "Enable License Server ML-DSA verification" OFF)
+if(CRYPTOLENS_ENABLE_ML_DSA)
+  find_package(OpenSSL 3.5 REQUIRED)
+  target_sources(cryptolens PRIVATE src/LicenseServerMlDsa.cpp)
+  target_compile_definitions(cryptolens PUBLIC CRYPTOLENS_ENABLE_ML_DSA)
+  target_link_libraries(cryptolens OpenSSL::Crypto)
+endif()
+
 if (${CRYPTOLENS_BUILD_TESTS})
   enable_testing ()
   add_subdirectory (cmake/tests)
