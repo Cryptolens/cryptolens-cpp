@@ -406,13 +406,6 @@ Call `cryptolens_io::latest::verify_ml_dsa_activation_file` with the downloaded 
 
 For a response signed by a local License Server, use `cryptolens_io::latest::verify_local_ml_dsa_license` with the trusted License Server response public key. If the server forwards a hosted response, verify it with the trusted publisher public key. Apply the application's expiry, machine, and lease rules to the authenticated claims.
 
-## ML-DSA delegated login
-
-Build with `CRYPTOLENS_ENABLE_ML_DSA` and OpenSSL 3.5 or newer. Use `MlDsaDelegatedApproval::begin` and open `url()` in the user's browser. Call `complete(request)` with the adapter from `ml_dsa_delegated_request(error, request_handler)`. An empty result string means approval is pending. Use `get_ml_dsa_delegated_licenses(request, token, publisherPem, machineCode)` with the pinned publisher key.
-
-Use a parent token authorized for delegated login. The approval opens in the user's browser, and only the requested GetLicenseKeys scope is included. The verified collection covers the license claims, authorized machines, and signing time. Existing RSA licensing calls keep their current behavior.
-
-
 ## ML-KEM offline usage uploads
 
 Build with `-DCRYPTOLENS_ENABLE_ML_KEM=ON` and OpenSSL 3.5 or newer, then include `<cryptolens/OfflineUsageMlKem.hpp>`. Call `cryptolens_io::latest::create_ml_kem_usage_upload` with the public key, product, license, UUID, and entry vector. Pass the prepared upload to `submit_ml_kem_usage_upload` with your HTTPS request handler and API token.
