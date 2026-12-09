@@ -148,17 +148,6 @@ RequestHandler_WinHTTP_PostBuilder::make(basic_Error & e)
                                , WINHTTP_FLAG_SECURE);
   if (!hRequest) { e.set(api, Subsystem::RequestHandler, err::WINHTTP_OPEN_REQUEST_FAILED, GetLastError()); goto cleanup; }
 
-#ifdef CRYPTOLENS_ENABLE_ML_KEM
-  if (std::string(endpoint_) == "/api/data/UploadValuesToKey") {
-    DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    result = WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-    if (!result) {
-      e.set(api, Subsystem::RequestHandler, err::WINHTTP_SET_REDIRECT_POLICY, GetLastError());
-      goto cleanup;
-    }
-  }
-#endif
-
   result =  WinHttpSendRequest( hRequest
                                , L"Content-Type: application/x-www-form-urlencoded"
                                , -1L

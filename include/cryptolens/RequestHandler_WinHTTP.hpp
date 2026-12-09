@@ -28,7 +28,6 @@ int constexpr WINHTTP_POSTFIELDS_TOO_LARGE = 8;
 int constexpr MULTIBYTETOWIDE_ENDPOINT = 9;
 int constexpr MULTIBYTETOWIDE_HOST = 10;
 int constexpr WINHTTP_SET_TIMEOUTS = 11;
-int constexpr WINHTTP_SET_REDIRECT_POLICY = 12;
 
 } // namespace RequestHandler_WinHTTP
 
