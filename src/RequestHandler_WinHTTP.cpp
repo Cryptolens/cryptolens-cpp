@@ -107,6 +107,13 @@ RequestHandler_WinHTTP_PostBuilder::make(basic_Error & e)
   DWORD bytes;
   std::string response;
   std::vector<char> resp_temp;
+  std::wstring parsed_host;
+  std::wstring parsed_endpoint;
+  std::wstring origin;
+  const wchar_t* connection_host = nullptr;
+  const wchar_t* request_endpoint = nullptr;
+  INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
+  DWORD request_flags = WINHTTP_FLAG_SECURE;
 
   if (postfields_.size() > 0xFFFFFFFF) { e.set(api, Subsystem::RequestHandler, err::WINHTTP_POSTFIELDS_TOO_LARGE, GetLastError()); goto cleanup; }
 
@@ -124,6 +131,31 @@ RequestHandler_WinHTTP_PostBuilder::make(basic_Error & e)
   if (res == 0) { e.set(api, Subsystem::RequestHandler, err::MULTIBYTETOWIDE_HOST, GetLastError()); goto cleanup; }
 
 
+  connection_host = host_w;
+  request_endpoint = endpoint_w;
+  origin.assign(host_w);
+  if (origin.compare(0, 7, L"http://") == 0 || origin.compare(0, 8, L"https://") == 0) {
+    URL_COMPONENTS parts = {};
+    parts.dwStructSize = sizeof(parts);
+    parts.dwHostNameLength = static_cast<DWORD>(-1);
+    parts.dwUrlPathLength = static_cast<DWORD>(-1);
+    if (!WinHttpCrackUrl(origin.c_str(), static_cast<DWORD>(origin.size()), 0, &parts)
+        || parts.dwHostNameLength == 0) {
+      e.set(api, Subsystem::RequestHandler, err::WINHTTP_CONNECT_FAILED, GetLastError());
+      goto cleanup;
+    }
+
+    parsed_host.assign(parts.lpszHostName, parts.dwHostNameLength);
+    if (parts.dwUrlPathLength != 0) {
+      parsed_endpoint.assign(parts.lpszUrlPath, parts.dwUrlPathLength);
+    }
+    parsed_endpoint += endpoint_w;
+    connection_host = parsed_host.c_str();
+    request_endpoint = parsed_endpoint.c_str();
+    port = parts.nPort;
+    request_flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
+  }
+
   hSession = WinHttpOpen( L"Cryptolens WinHTTP"
                         , IsWindows8Point1OrGreater()
                             ? WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
@@ -136,16 +168,16 @@ RequestHandler_WinHTTP_PostBuilder::make(basic_Error & e)
   result = WinHttpSetTimeouts(hSession, resolve_timeout_ms_, connect_timeout_ms_, send_timeout_ms_, receive_timeout_ms_);
   if (!result) { e.set(api, Subsystem::RequestHandler, err::WINHTTP_SET_TIMEOUTS, GetLastError()); goto cleanup; }
 
-  hConnect = WinHttpConnect(hSession, host_w, INTERNET_DEFAULT_HTTPS_PORT, 0);
+  hConnect = WinHttpConnect(hSession, connection_host, port, 0);
   if (!hConnect) { e.set(api, Subsystem::RequestHandler, err::WINHTTP_CONNECT_FAILED, GetLastError()); goto cleanup; }
 
   hRequest = WinHttpOpenRequest( hConnect
                                , L"POST"
-                               , endpoint_w
+                               , request_endpoint
                                , NULL
                                , WINHTTP_NO_REFERER
                                , WINHTTP_DEFAULT_ACCEPT_TYPES
-                               , WINHTTP_FLAG_SECURE);
+                               , request_flags);
   if (!hRequest) { e.set(api, Subsystem::RequestHandler, err::WINHTTP_OPEN_REQUEST_FAILED, GetLastError()); goto cleanup; }
 
   result =  WinHttpSendRequest( hRequest
