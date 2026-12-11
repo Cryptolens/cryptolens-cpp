@@ -22,7 +22,59 @@ optional<std::string> verify_ml_dsa_activation_file(
     int product_id,
     std::string const& license_key);
 
+enum class LicenseSignatureAlgorithm { Rsa, MlDsa44 };
+
+struct LicenseOptions {
+  std::string public_key;
+  LicenseSignatureAlgorithm signature_algorithm = LicenseSignatureAlgorithm::Rsa;
+  std::string server_url = "https://api.cryptolens.io";
+};
+
 namespace detail {
+optional<std::string> verify_configured_license(std::string const& response_json,
+    LicenseOptions const& options, int product_id, std::string const& license_key);
+
+template<typename RequestHandler>
+optional<std::string> request_configured_license(
+    basic_Error& error, RequestHandler& request_handler, char const* endpoint,
+    LicenseOptions const& options, std::string const& token,
+    int product_id, std::string const& license_key, std::string const* machine_code,
+    int floating_time_interval)
+{
+  if (error || options.public_key.empty() ||
+      (options.signature_algorithm != LicenseSignatureAlgorithm::Rsa &&
+       options.signature_algorithm != LicenseSignatureAlgorithm::MlDsa44)) { return nullopt; }
+
+  auto base = options.server_url;
+  auto scheme_length = base.compare(0, 8, "https://") == 0 ? 8u :
+      base.compare(0, 7, "http://") == 0 ? 7u : 0u;
+  if (!scheme_length || base.size() <= scheme_length || base[scheme_length] == '/' ||
+      base.find_first_of("@?#") != std::string::npos) { return nullopt; }
+  while (base.back() == '/') { base.pop_back(); }
+
+  auto request = request_handler.post_request(error, base.c_str(), endpoint);
+  auto product = std::to_string(product_id);
+  request.add_argument(error, "token", token.c_str())
+         .add_argument(error, "ProductId", product.c_str())
+         .add_argument(error, "Key", license_key.c_str());
+  if (options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44) {
+    request.add_argument(error, "LicenseFormat", "MLDsaV1");
+  } else {
+    request.add_argument(error, "Sign", "true")
+           .add_argument(error, "SignMethod", "1")
+           .add_argument(error, "ModelVersion", "3");
+  }
+  if (machine_code) {
+    auto interval = std::to_string(floating_time_interval);
+    request.add_argument(error, "MachineCode", machine_code->c_str())
+           .add_argument(error, "FloatingTimeInterval", interval.c_str());
+  }
+
+  auto response = request.make(error);
+  if (error) { return nullopt; }
+  return verify_configured_license(response, options, product_id, license_key);
+}
+
 template<typename RequestHandler>
 optional<std::string> request_hosted_ml_dsa_license(
     basic_Error& error, RequestHandler& request_handler, char const* endpoint,
@@ -46,6 +98,26 @@ optional<std::string> request_hosted_ml_dsa_license(
   return verify_local_ml_dsa_license(response, trusted_publisher_key_pem, product_id, license_key);
 }
 } // namespace detail
+
+// Activate and GetKey return verified claims using the algorithm and trusted key in options.
+template<typename RequestHandler>
+optional<std::string> activate_configured(
+    basic_Error& error, RequestHandler& request_handler, LicenseOptions const& options,
+    std::string const& token, int product_id, std::string const& license_key,
+    std::string const& machine_code, int floating_time_interval = 0)
+{
+  return detail::request_configured_license(error, request_handler, "/api/key/Activate",
+      options, token, product_id, license_key, &machine_code, floating_time_interval);
+}
+
+template<typename RequestHandler>
+optional<std::string> get_key_configured(
+    basic_Error& error, RequestHandler& request_handler, LicenseOptions const& options,
+    std::string const& token, int product_id, std::string const& license_key)
+{
+  return detail::request_configured_license(error, request_handler, "/api/key/GetKey",
+      options, token, product_id, license_key, nullptr, 0);
+}
 
 // Activates a hosted license and returns its verified claims as JSON.
 template<typename RequestHandler>

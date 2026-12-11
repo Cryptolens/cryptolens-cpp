@@ -5,6 +5,7 @@
 #endif /* CRYPTOLENS_CURL_EMBED_CACERTS */
 
 #include "RequestHandler_curl.hpp"
+#include <cstring>
 
 namespace cryptolens_io {
 
@@ -40,7 +41,11 @@ RequestHandler_curl::post_request(basic_Error & e, char const* host, char const*
 RequestHandler_curl_PostBuilder::RequestHandler_curl_PostBuilder(CURL * curl, char const* host, char const* endpoint, long timeout_ms)
 : curl_(curl), separator_(' '), postfields_(), url_("https://"), timeout_ms_(timeout_ms)
 {
-  url_ += host;
+  if (std::strncmp(host, "https://", 8) == 0 || std::strncmp(host, "http://", 7) == 0) {
+    url_ = host;
+  } else {
+    url_ += host;
+  }
   if (url_.size() > 0 && url_.back() != '/' && endpoint != nullptr && *endpoint != '/') { url_ += '/'; }
   url_ += endpoint;
 }

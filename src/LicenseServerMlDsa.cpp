@@ -38,32 +38,54 @@ std::string public_key_id(EVP_PKEY* key)
   return result;
 }
 
+using SigningKey = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+
+SigningKey read_signing_key(std::string const& text, bool ml_dsa)
+{
+  if (!ml_dsa || text.find("-----BEGIN ") != std::string::npos) {
+    std::unique_ptr<BIO, decltype(&BIO_free)> bio(
+        BIO_new_mem_buf(text.data(), static_cast<int>(text.size())), BIO_free);
+    return SigningKey(bio ? PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr) : nullptr, EVP_PKEY_free);
+  }
+
+  auto der = v20190401::internal::b64_decode(text);
+  if (!der || der->size() != 1334) { return SigningKey(nullptr, EVP_PKEY_free); }
+  auto first = static_cast<unsigned char const*>(der->data());
+  SigningKey key(d2i_PUBKEY(nullptr, &first, static_cast<long>(der->size())), EVP_PKEY_free);
+  if (first != der->data() + der->size()) { key.reset(); }
+  return key;
+}
+
 } // namespace
 
-static optional<std::string> verify_ml_dsa_envelope(std::string const& response_json,
-    std::string const& trusted_public_key_pem, char const* format)
+static optional<std::string> verify_envelope(std::string const& response_json,
+    std::string const& public_key, bool ml_dsa)
 {
   ArduinoJson::JsonDocument response;
-  if (deserializeJson(response, response_json) || !response["result"].is<int>()
-      || response["result"].as<int>() != 0 || !response["signedPayload"].is<const char*>()
-      || !response["signature"].is<const char*>()
-      || trusted_public_key_pem.size() > INT_MAX) {
+  if (deserializeJson(response, response_json) || public_key.size() > INT_MAX) { return nullopt; }
+
+  auto status = response["result"].as<ArduinoJson::JsonVariant>();
+  auto encoded_payload = response[ml_dsa ? "signedPayload" : "licenseKey"].as<ArduinoJson::JsonVariant>();
+  auto encoded_signature = response["signature"].as<ArduinoJson::JsonVariant>();
+  if (!ml_dsa) {
+    // Local RSA responses retain the legacy PascalCase envelope.
+    if (status.isNull()) { status = response["Result"].as<ArduinoJson::JsonVariant>(); }
+    if (encoded_payload.isNull()) { encoded_payload = response["LicenseKey"].as<ArduinoJson::JsonVariant>(); }
+    if (encoded_signature.isNull()) { encoded_signature = response["Signature"].as<ArduinoJson::JsonVariant>(); }
+  }
+  if (!status.is<int>() || status.as<int>() != 0 ||
+      !encoded_payload.is<const char*>() || !encoded_signature.is<const char*>()) {
     return nullopt;
   }
 
-  auto payload = v20190401::internal::b64_decode(response["signedPayload"].as<std::string>());
-  auto signature = v20190401::internal::b64_decode(response["signature"].as<std::string>());
-  if (!payload || payload->empty() || !signature || signature->size() != 2420) { return nullopt; }
+  auto payload = v20190401::internal::b64_decode(encoded_payload.as<std::string>());
+  auto signature = v20190401::internal::b64_decode(encoded_signature.as<std::string>());
+  if (!payload || payload->empty() || !signature || (ml_dsa && signature->size() != 2420)) { return nullopt; }
 
-  std::unique_ptr<BIO, decltype(&BIO_free)> bio(
-      BIO_new_mem_buf(trusted_public_key_pem.data(), static_cast<int>(trusted_public_key_pem.size())), BIO_free);
-  if (!bio) { return nullopt; }
-
-  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
-      PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr), EVP_PKEY_free);
+  auto key = read_signing_key(public_key, ml_dsa);
   std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-  if (!key || !context || EVP_PKEY_is_a(key.get(), "ML-DSA-44") != 1
-      || EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1
+  if (!key || !context || EVP_PKEY_is_a(key.get(), ml_dsa ? "ML-DSA-44" : "RSA") != 1
+      || EVP_DigestVerifyInit(context.get(), nullptr, ml_dsa ? nullptr : EVP_sha256(), nullptr, key.get()) != 1
       || EVP_DigestVerify(context.get(), signature->data(), signature->size(),
                           payload->data(), payload->size()) != 1) {
     return nullopt;
@@ -74,11 +96,13 @@ static optional<std::string> verify_ml_dsa_envelope(std::string const& response_
     return nullopt;
   }
 
-  auto id = public_key_id(key.get());
-  if (id.empty() || signed_payload["keyId"].as<std::string>() != id
-      || signed_payload["format"].as<std::string>() != format
-      || signed_payload["algorithm"].as<std::string>() != "ML-DSA-44") {
-    return nullopt;
+  if (ml_dsa) {
+    auto id = public_key_id(key.get());
+    if (id.empty() || signed_payload["keyId"].as<std::string>() != id
+        || signed_payload["format"].as<std::string>() != "MLDsaV1"
+        || signed_payload["algorithm"].as<std::string>() != "ML-DSA-44") {
+      return nullopt;
+    }
   }
 
   std::string verified;
@@ -86,14 +110,15 @@ static optional<std::string> verify_ml_dsa_envelope(std::string const& response_
   return verified;
 }
 
-optional<std::string> verify_local_ml_dsa_license(std::string const& response_json,
-    std::string const& trusted_public_key_pem, int product_id, std::string const& license_key)
+optional<std::string> detail::verify_configured_license(std::string const& response_json,
+    LicenseOptions const& options, int product_id, std::string const& license_key)
 {
-  auto verified = verify_ml_dsa_envelope(response_json, trusted_public_key_pem, "MLDsaV1");
+  bool ml_dsa = options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44;
+  auto verified = verify_envelope(response_json, options.public_key, ml_dsa);
   if (!verified || license_key.empty()) { return nullopt; }
   ArduinoJson::JsonDocument signed_payload;
   if (deserializeJson(signed_payload, *verified)) { return nullopt; }
-  auto license = signed_payload["license"];
+  auto license = ml_dsa ? signed_payload["license"].as<ArduinoJson::JsonVariant>() : signed_payload.as<ArduinoJson::JsonVariant>();
   if (!license["ProductId"].is<int>() || license["ProductId"].as<int>() != product_id ||
       !license["Key"].is<const char*>() || license["Key"].as<std::string>() != license_key) {
     return nullopt;
@@ -101,6 +126,15 @@ optional<std::string> verify_local_ml_dsa_license(std::string const& response_js
   std::string claims;
   serializeJson(license, claims);
   return claims;
+}
+
+optional<std::string> verify_local_ml_dsa_license(std::string const& response_json,
+    std::string const& trusted_public_key_pem, int product_id, std::string const& license_key)
+{
+  LicenseOptions options;
+  options.public_key = trusted_public_key_pem;
+  options.signature_algorithm = LicenseSignatureAlgorithm::MlDsa44;
+  return detail::verify_configured_license(response_json, options, product_id, license_key);
 }
 
 optional<std::string> verify_ml_dsa_activation_file(
