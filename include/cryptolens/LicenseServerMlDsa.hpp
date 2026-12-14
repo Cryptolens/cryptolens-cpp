@@ -22,15 +22,16 @@ optional<std::string> verify_ml_dsa_activation_file(
     int product_id,
     std::string const& license_key);
 
-enum class LicenseSignatureAlgorithm { Rsa, MlDsa44 };
+enum class LicenseSignatureAlgorithm { Rsa, MlDsa44, Auto };
 
 struct LicenseOptions {
   std::string public_key;
-  LicenseSignatureAlgorithm signature_algorithm = LicenseSignatureAlgorithm::Rsa;
+  LicenseSignatureAlgorithm signature_algorithm = LicenseSignatureAlgorithm::Auto;
   std::string server_url = "https://api.cryptolens.io";
 };
 
 namespace detail {
+optional<LicenseSignatureAlgorithm> detect_signature_algorithm(std::string const& public_key);
 optional<std::string> verify_configured_license(std::string const& response_json,
     LicenseOptions const& options, int product_id, std::string const& license_key);
 
@@ -41,9 +42,15 @@ optional<std::string> request_configured_license(
     int product_id, std::string const& license_key, std::string const* machine_code,
     int floating_time_interval)
 {
-  if (error || options.public_key.empty() ||
-      (options.signature_algorithm != LicenseSignatureAlgorithm::Rsa &&
-       options.signature_algorithm != LicenseSignatureAlgorithm::MlDsa44)) { return nullopt; }
+  if (error || options.public_key.empty()) { return nullopt; }
+  auto selected = options;
+  if (options.signature_algorithm == LicenseSignatureAlgorithm::Auto) {
+    auto algorithm = detect_signature_algorithm(options.public_key);
+    if (!algorithm) { return nullopt; }
+    selected.signature_algorithm = *algorithm;
+  }
+  if (selected.signature_algorithm != LicenseSignatureAlgorithm::Rsa &&
+      selected.signature_algorithm != LicenseSignatureAlgorithm::MlDsa44) { return nullopt; }
 
   auto base = options.server_url;
   auto scheme_length = base.compare(0, 8, "https://") == 0 ? 8u :
@@ -57,7 +64,7 @@ optional<std::string> request_configured_license(
   request.add_argument(error, "token", token.c_str())
          .add_argument(error, "ProductId", product.c_str())
          .add_argument(error, "Key", license_key.c_str());
-  if (options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44) {
+  if (selected.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44) {
     request.add_argument(error, "LicenseFormat", "MLDsaV1");
   } else {
     request.add_argument(error, "Sign", "true")
@@ -72,7 +79,7 @@ optional<std::string> request_configured_license(
 
   auto response = request.make(error);
   if (error) { return nullopt; }
-  return verify_configured_license(response, options, product_id, license_key);
+  return verify_configured_license(response, selected, product_id, license_key);
 }
 
 template<typename RequestHandler>

@@ -402,9 +402,13 @@ These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and ve
 
 ## Choose the signature algorithm in configuration
 
-The configured Activate and GetKey methods return verified claims. RSA is the default and uses PEM. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
+The configured Activate and GetKey methods return verified claims. The configured client detects the signing algorithm from the public key by default. RSA uses PEM. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
 
 The example reads the public key from an environment string. Set the token, license key, machine code and product ID for your application. For on-premises licensing, set `options.server_url` (with curl or WinHTTP) to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
+
+Build with `CRYPTOLENS_ENABLE_ML_DSA=ON`. `LicenseOptions` selects the online algorithm from the key. Use RSA PEM for RSA or a PEM or one-line key for ML-DSA-44. The file loader shown verifies an ML-DSA file against the expected product ID and license key. Use the existing RSA offline verification path for RSA files.
+
+Call the operation you need. Activate can assign a device, GetKey reads the license, and loading a file works offline.
 
 ```cpp
 #include <cstdlib>
@@ -412,15 +416,24 @@ The example reads the public key from an environment string. Set the token, lice
 #include <cryptolens/RequestHandler_curl.hpp>
 
 namespace cl = cryptolens_io::latest;
+const auto* public_key = std::getenv("DEVOLENS_PUBLIC_KEY");
+const auto* token = std::getenv("DEVOLENS_TOKEN");
+const auto* key = std::getenv("DEVOLENS_LICENSE_KEY");
+constexpr int product_id = 1234;
+
 cl::LicenseOptions options;
-options.public_key = std::getenv("DEVOLENS_PUBLIC_KEY");
-options.signature_algorithm = cl::LicenseSignatureAlgorithm::MlDsa44;
-cl::basic_Error error;
-cl::RequestHandler_curl transport(error);
-auto claims = cl::activate_configured(error, transport, options,
-    std::getenv("DEVOLENS_TOKEN"), 1234, std::getenv("DEVOLENS_LICENSE_KEY"), machine_code);
-auto current = cl::get_key_configured(error, transport, options,
-    std::getenv("DEVOLENS_TOKEN"), 1234, std::getenv("DEVOLENS_LICENSE_KEY"));
+options.public_key = public_key;
+cl::basic_Error activate_error;
+cl::RequestHandler_curl activate_transport(activate_error);
+auto activated = cl::activate_configured(
+    activate_error, activate_transport, options, token, product_id, key, machine_code);
+
+cl::basic_Error get_error;
+cl::RequestHandler_curl get_transport(get_error);
+auto current = cl::get_key_configured(
+    get_error, get_transport, options, token, product_id, key);
+auto loaded = cl::verify_ml_dsa_activation_file(
+    "license.skm", public_key, product_id, key);
 ```
 
 ### Verifying ML-DSA activation files
