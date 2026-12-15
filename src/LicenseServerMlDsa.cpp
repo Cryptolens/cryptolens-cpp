@@ -115,7 +115,9 @@ optional<LicenseSignatureAlgorithm> detail::detect_signature_algorithm(std::stri
   if (public_key.size() > INT_MAX) { return nullopt; }
   auto key = read_signing_key(public_key, true);
   if (!key) { return nullopt; }
-  if (EVP_PKEY_is_a(key.get(), "RSA") == 1) { return LicenseSignatureAlgorithm::Rsa; }
+  if (EVP_PKEY_is_a(key.get(), "RSA") == 1 && public_key.find("-----BEGIN ") != std::string::npos) {
+    return LicenseSignatureAlgorithm::Rsa;
+  }
   if (EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) { return LicenseSignatureAlgorithm::MlDsa44; }
   return nullopt;
 }

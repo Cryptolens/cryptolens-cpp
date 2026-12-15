@@ -43,14 +43,11 @@ optional<std::string> request_configured_license(
     int floating_time_interval)
 {
   if (error || options.public_key.empty()) { return nullopt; }
+  auto algorithm = detect_signature_algorithm(options.public_key);
+  if (!algorithm || (options.signature_algorithm != LicenseSignatureAlgorithm::Auto &&
+                     options.signature_algorithm != *algorithm)) { return nullopt; }
   auto selected = options;
-  if (options.signature_algorithm == LicenseSignatureAlgorithm::Auto) {
-    auto algorithm = detect_signature_algorithm(options.public_key);
-    if (!algorithm) { return nullopt; }
-    selected.signature_algorithm = *algorithm;
-  }
-  if (selected.signature_algorithm != LicenseSignatureAlgorithm::Rsa &&
-      selected.signature_algorithm != LicenseSignatureAlgorithm::MlDsa44) { return nullopt; }
+  selected.signature_algorithm = *algorithm;
 
   auto base = options.server_url;
   auto scheme_length = base.compare(0, 8, "https://") == 0 ? 8u :
@@ -89,6 +86,8 @@ optional<std::string> request_hosted_ml_dsa_license(
     int product_id, std::string const& license_key, std::string const* machine_code)
 {
   if (error) { return nullopt; }
+  auto algorithm = detect_signature_algorithm(trusted_publisher_key_pem);
+  if (!algorithm || *algorithm != LicenseSignatureAlgorithm::MlDsa44) { return nullopt; }
 
   auto request = request_handler.post_request(error, "api.cryptolens.io", endpoint);
   auto product = std::to_string(product_id);
