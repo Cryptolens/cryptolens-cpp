@@ -31,6 +31,9 @@ struct LicenseOptions {
   std::string server_url = "https://api.cryptolens.io";
   // Equivalent to the existing CheckExpires / IgnoreExpires configurations.
   bool check_expiry = true;
+  // For applications that always require a device registration, even when
+  // a restricted RSA token reports a zero limit and no registrations.
+  bool require_machine_match = false;
 };
 
 // Reverify a saved response with the same checks as Activate, without making a request.
@@ -52,7 +55,6 @@ optional<std::string> request_configured_license(
     std::string const& token, int product_id, std::string const& license_key,
     std::string const* machine_code, int floating_time_interval, std::string* signed_response)
 {
-  if (signed_response) { signed_response->clear(); }
   auto algorithm = select_algorithm(error, options);
   if (!algorithm) { return nullopt; }
 
@@ -99,7 +101,8 @@ optional<std::string> request_configured_license(
 } // namespace detail
 
 // Both methods return verified license claims. The optional output receives the original
-// signed response only on success. Save that response for offline verification.
+// signed response only on success. A failed request leaves the previous value intact.
+// Always check the result before using the response.
 template<typename RequestHandler>
 optional<std::string> activate_configured(
     basic_Error& error, RequestHandler& request_handler, LicenseOptions const& options,

@@ -67,7 +67,7 @@ optional<std::string> fail(basic_Error& error, int subsystem, int reason = 0)
 }
 
 bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
-                      std::string const& machine_code, bool floating, bool check_expiry)
+                      std::string const& machine_code, bool floating, LicenseOptions const& options)
 {
   using namespace errors;
   if (license["Block"].as<bool>()) {
@@ -76,23 +76,29 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
   }
 
   auto now = std::time(nullptr);
-  if (check_expiry && !license["Expires"].is<std::uint64_t>()) {
+  if (options.check_expiry && !license["Expires"].is<std::uint64_t>()) {
     error.set(api::main(), Subsystem::Json);
     return false;
   }
-  if (check_expiry && (now == std::time_t(-1) ||
+  if (options.check_expiry && (now == std::time_t(-1) ||
       license["Expires"].as<std::uint64_t>() < static_cast<std::uint64_t>(now))) {
     error.set(api::main(), Subsystem::Main, Main::KEY_EXPIRED);
     return false;
   }
 
-  // A restricted ML-DSA response can omit the limit. Only an explicit zero
-  // disables node locking. A floating seat must have its own valid lease.
-  auto limit = license["MaxNoOfMachines"];
-  if (!floating && limit.is<int>() && limit.as<int>() == 0) { return true; }
-
+  // The RSA projection can encode a hidden limit as zero. A signed assignment
+  // still binds the license to its device, including a floating lease.
+  auto machines = license["ActivatedMachines"];
+  if (!machines.isNull() && !machines.is<ArduinoJson::JsonArrayConst>()) {
+    error.set(api::main(), Subsystem::Json);
+    return false;
+  }
+  bool has_assignments = false;
   auto expected = floating ? "floating:" + machine_code : machine_code;
-  for (auto machine : license["ActivatedMachines"].as<ArduinoJson::JsonArrayConst>()) {
+  for (auto machine : machines.as<ArduinoJson::JsonArrayConst>()) {
+    // A restricted response may have a null entry before the floating seat.
+    if (machine.isNull()) { continue; }
+    has_assignments = true;
     if (machine_code.empty() || !machine["Mid"].is<const char*>() ||
         machine["Mid"].as<std::string>() != expected) {
       continue;
@@ -101,6 +107,12 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
     auto lease = machine["FloatingExpires"];
     if (now != std::time_t(-1) && lease.is<std::uint64_t>() &&
         lease.as<std::uint64_t>() > static_cast<std::uint64_t>(now)) { return true; }
+  }
+
+  // SKM issues no lease for unlimited licenses, even if an interval was requested.
+  auto limit = license["MaxNoOfMachines"];
+  if (!options.require_machine_match && !has_assignments && limit.is<int>() && limit.as<int>() == 0) {
+    return true;
   }
 
   error.set(api::main(), Subsystem::Main, Main::MACHINE_CODE_NOT_ACTIVATED_OR_NO_KEY_ACTIVATION);
@@ -210,7 +222,7 @@ optional<std::string> detail::verify_configured_license(basic_Error& error,
       !v20190401::internal::same_license_key(license["Key"].as<std::string>(), license_key)) {
     return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
   }
-  if (machine_code && !valid_activation(error, license, *machine_code, floating, options.check_expiry)) {
+  if (machine_code && !valid_activation(error, license, *machine_code, floating, options)) {
     return nullopt;
   }
 

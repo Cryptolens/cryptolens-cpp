@@ -2,7 +2,12 @@
 #include <string>
 
 #include <cryptolens/Error.hpp>
+#include <cryptolens/basic_Cryptolens.hpp>
+#include <cryptolens/validators/OnValidMachineValidator.hpp>
 #include <cryptolens/ResponseParser_ArduinoJson7.hpp>
+#ifdef _WIN32
+#include <cryptolens/RequestHandler_WinHTTP.hpp>
+#endif
 
 namespace cryptolens = cryptolens_io::latest;
 
@@ -44,6 +49,33 @@ std::string license_json(std::string const& f5_member)
         "\"IntValue\":-9"
       "}]"
       "}";
+}
+
+void check_machine_registration()
+{
+  using Environment = cryptolens_io::v20190401::internal::ActivateEnvironment;
+  cryptolens::Error error;
+  cryptolens::ResponseParser_ArduinoJson7 parser(error);
+  cryptolens::OnValidMachineValidator_<Environment> validator(error);
+  auto accepts = [&](const std::string& devices, const std::string& machine, bool floating) -> bool {
+    error.reset();
+    auto license = parser.make_license_key_information_unsafe(error,
+        license_json("\"F5\":true,\"MaxNoOfMachines\":0,\"ActivatedMachines\":" + devices + ","));
+    if (!license || error) { return false; }
+    const std::string key = "ABC";
+    Environment env(*license, 1, key, machine, 0, floating);
+    validator.validate(error, env);
+    return !error;
+  };
+
+  const std::string registered = R"([{"Mid":"Device","IP":null,"Time":10}])";
+  const std::string seat = R"([null,{"Mid":"floating:Device","Time":10}])";
+  expect(accepts(registered, "Device", false), "A hidden limit can still have a matching device.");
+  expect(!accepts(registered, "Other", false), "Zero must not override a signed registration.");
+  expect(accepts(seat, "Device", true), "Keep a floating seat after a null entry.");
+  expect(!accepts(seat, "Other", true), "Keep the floating seat bound to its machine.");
+  expect(accepts("[]", "Other", true), "An unlimited license needs no floating seat.");
+  expect(!accepts("[{}]", "Other", false), "Invalid entries must not look like unlimited access.");
 }
 
 void signed_integer_values_are_preserved()
@@ -94,6 +126,15 @@ void invalid_f5_is_rejected(std::string const& f5_member, char const* message)
 
 int main()
 {
+#ifdef _WIN32
+  // Exercise the WinHTTP encoder with the default COM option off. Do not send a request.
+  cryptolens::Error error;
+  cryptolens::RequestHandler_WinHTTP http(error);
+  auto request = http.post_request(error, "localhost", "/api/key/Activate");
+  request.add_argument(error, "MachineCode", "a b");
+  expect(!error, "The WinHTTP request builder should work independently of COM.");
+#endif
+  check_machine_registration();
   signed_integer_values_are_preserved();
   invalid_f5_is_rejected("", "A missing F5 field should be rejected.");
   invalid_f5_is_rejected(

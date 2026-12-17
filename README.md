@@ -446,7 +446,13 @@ The configured methods return `ACCESS_DENIED` if a signed RSA response omits the
 Activation checks the product ID, license key, expiry and machine registration.
 License keys ignore ASCII letter case. Machine codes are case-sensitive. If you previously
 used `IgnoreExpires`, set `options.check_expiry = false` to keep that behavior.
-For floating licenses, replace `0` with the lease interval in seconds.
+For floating licenses, replace `0` with the lease interval in seconds. If the license allows
+unlimited devices, Devolens does not issue a lease, even when you supply an interval.
+
+A restricted RSA token can hide the machine limit by returning zero. The SDK still checks
+any signed device registrations. If your application always requires a registration, set
+`options.require_machine_match = true` for both activation and offline use. This also covers
+responses where the token hides the limit and the license lists no devices.
 
 To inspect a license without activating it, call
 `cl::get_key_configured(error, transport, options, token, product_id, key)`.
@@ -456,6 +462,8 @@ This can return an expired or blocked license.
 
 Save the contents of `saved` to a file after a successful activation. When the application
 starts offline, read the file back into `saved` and use the same trusted key and machine code.
+If a request fails, `saved` keeps its previous value. Check the error before deciding whether
+to use the saved license. A server rejection, such as a blocked key, should deny access.
 
 ```cpp
 cl::basic_Error offline_error;
@@ -468,8 +476,8 @@ if (offline_error || !license) {
 ```
 
 This verifies the signature and repeats the activation checks locally. The signed response
-can be up to 8 MiB. For floating licenses,
-pass the original interval after `machine_code`. Loading the file cannot extend the lease.
+can be up to 8 MiB. For floating licenses, pass the original interval after `machine_code`.
+Loading the file cannot extend the lease.
 Reconnect periodically to pick up changes such as a license being blocked.
 
 ### Using a local License Server

@@ -84,10 +84,18 @@ struct Signer {
 struct Transport {
   std::string response;
   int calls = 0;
+  bool offline = false;
   struct Request {
     Transport& parent;
     Request& add_argument(cl::basic_Error&, const char*, const char*) { return *this; }
-    std::string make(cl::basic_Error&) { ++parent.calls; return parent.response; }
+    std::string make(cl::basic_Error& error) {
+      ++parent.calls;
+      if (parent.offline) {
+        error.set(cl::api::main(), cl::errors::Subsystem::RequestHandler);
+        return {};
+      }
+      return parent.response;
+    }
   };
   Request post_request(cl::basic_Error&, const char*, const char*) { return Request{*this}; }
 };
@@ -123,6 +131,12 @@ void exercise(bool ml)
   require(saved == handler.response && load(saved, "Device") && !error, "Activation round trip");
   require(!load(saved, "device") && error, "Machine codes must remain case-sensitive");
   require(get() && !error && saved == handler.response, "GetKey round trip");
+  const auto cached = saved;
+  handler.offline = true;
+  require(!activate(0) && error && saved == cached, "Failed activation keeps the saved response");
+  require(!get() && error && saved == cached, "Failed GetKey keeps the saved response");
+  require(load(saved, "Device") && !error, "The original response can still be verified offline");
+  handler.offline = false;
   if (ml) {
     options.public_key = signer.pem;
     require(activate(0) && !error, "ML-DSA PEM");
@@ -134,9 +148,10 @@ void exercise(bool ml)
   }
 
   handler.response = signer.sign(identity + R"("Expires":1,)" + locked);
-  require(!activate(0) && error && saved.empty() &&
+  require(!activate(0) && error && saved == cached &&
           error.get_reason(api) == cl::errors::Main::KEY_EXPIRED, "Expired activation");
-  require(get() && !error && !load(saved, "Device") && error, "Inspecting an expired license");
+  require(get() && !error && saved == handler.response && !load(saved, "Device") && error,
+          "A successful GetKey replaces the saved response, even for an expired license");
   if (ml) {
     error.reset(api);
     require(!cl::activate_hosted_ml_dsa_license(error, handler, "token", signer.compact,
@@ -157,6 +172,30 @@ void exercise(bool ml)
   require(!activate(0) && error, "Wrong machine");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0})");
   require(activate(0) && !error, "Unlimited devices");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[]})");
+  require(activate(120) && !error, "Unlimited license with a requested floating interval");
+  require(cl::load_configured_license(error, options, saved, 42, "aBc", "Other", 120) && !error,
+          "An unlimited license has no lease to renew");
+  options.require_machine_match = true;
+  require(!activate(120) && error && !load(saved, "Device") && error,
+          "A registration is required when the application explicitly requests one");
+  options.require_machine_match = false;
+
+  // A restricted RSA token can hide the real limit by returning zero.
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Device"}]})");
+  require(activate(0) && !error && load(saved, "Device"), "Zero limit with a matching registration");
+  require(!load(saved, "Other") && error, "Zero must not override a registration");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Other"}]})");
+  require(!activate(0) && error, "A zero limit still requires the registered machine");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[]})");
+  require(!activate(120) && error, "An omitted limit is not an unlimited license");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[null,{"Mid":"floating:Device","FloatingExpires":1}]})");
+  require(!activate(120) && error && !load(handler.response, "Other") && error,
+          "A zero limit must not override an expired seat");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[null,{"Mid":"floating:Device","FloatingExpires":4102444800}]})");
+  require(activate(120) && !error, "A matching floating seat with a hidden limit");
+  require(!cl::load_configured_license(error, options, saved, 42, "aBc", "Other", 120) && error,
+          "A floating seat with a hidden limit remains bound to the machine");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[null,{"Mid":"floating:Device","FloatingExpires":4102444800}]})");
   require(activate(120) && !error, "Floating activation");
   require(cl::load_configured_license(error, options, saved, 42, "aBc", "Device", 120) && !error,
@@ -170,22 +209,25 @@ void exercise(bool ml)
   require(!get() && error, "Wrong key");
   handler.response = signer.sign(R"({"ProductId":42,"Key":null})");
   require(!get() && error && error.get_reason(api) == cl::errors::Main::ACCESS_DENIED, "Hidden key");
+  const auto last_verified = saved;
   handler.response = signer.sign(valid, true);
   require(!activate(0) && error && !load(handler.response, "Device") && error, "Invalid signature");
   handler.response = R"({"result":1,"message":"Access denied."})";
   require(!get() && error && error.get_reason(api) == cl::errors::Main::ACCESS_DENIED, "Server error");
   handler.response = "invalid";
-  require(!get() && error && saved.empty(), "Invalid JSON");
+  require(!get() && error && saved == last_verified, "Verification failures keep the last signed response");
 
   handler.response = signer.sign(identity + "\"Notes\":\"" + std::string(70000, 'x') +
                                  R"(","Expires":4102444800,)" + locked);
   require(activate(0) && load(saved, "Device") && !error, "Large signed license");
+  const auto last_activation = saved;
   int before = handler.calls;
   options.signature_algorithm = ml ? cl::LicenseSignatureAlgorithm::Rsa : cl::LicenseSignatureAlgorithm::MlDsa44;
   require(!activate(0) && error && handler.calls == before, "Mismatched algorithm must stop before activation");
   options.signature_algorithm = cl::LicenseSignatureAlgorithm::Auto;
   options.public_key = "invalid";
-  require(!activate(0) && error && handler.calls == before, "Invalid key must stop before activation");
+  require(!activate(0) && error && handler.calls == before && saved == last_activation,
+          "Invalid key must stop before activation without clearing the saved response");
 }
 
 } // namespace

@@ -110,31 +110,24 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
     }
   }
 
-  if (j["ActivatedMachines"].is<JsonArray>()) {
-    bool valid = true;
+  if (!j["ActivatedMachines"].isNull()) {
+    if (!j["ActivatedMachines"].is<JsonArray>()) {
+      e.set(api::main(), errors::Subsystem::Json);
+      return nullopt;
+    }
     std::vector<ActivationData> v;
-    JsonArray array = j["ActivatedMachines"].as<JsonArray>();
-    for (auto const& x : array) {
-      if (!x.is<JsonObject>()) {
-        valid = false;
-	break;
+    for (auto machine : j["ActivatedMachines"].as<JsonArray>()) {
+      // Restricted floating responses can contain a null placeholder.
+      if (machine.isNull()) { continue; }
+      if (!machine["Mid"].is<const char*>() || !machine["Time"].is<unsigned long>()) {
+        e.set(api::main(), errors::Subsystem::Json);
+        return nullopt;
       }
-
-      JsonObject machine = x.as<JsonObject>();
-
-      if (machine["Mid"].is<const char*>() && machine["Mid"].as<const char*>() != NULL &&
-          machine["IP"].is<const char*>() && machine["IP"].as<const char*>() != NULL &&
-          machine["Time"].is<unsigned long>()) {
-        v.emplace_back(machine["Mid"], machine["IP"], machine["Time"]);
-      } else {
-        valid = false;
-        break;
-      }
+      // A missing IP address must not discard the signed machine list.
+      v.emplace_back(machine["Mid"].as<std::string>(), machine["IP"] | "",
+                     machine["Time"].as<unsigned long>());
     }
-
-    if (valid) {
-      activated_machines = std::move(v);
-    }
+    activated_machines = std::move(v);
   }
 
   if (j["MaxNoOfMachines"].is<unsigned long>()) {
