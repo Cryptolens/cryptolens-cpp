@@ -34,7 +34,7 @@ public:
         if (!env.trust_zero_machine_limit() || (seat && (floating || machine.get_mid() == expected))) {
           unlimited = false;
         }
-        if (!expected_machine_code.empty() && machine.get_mid() == expected && machine.is_active()) {
+        if (machine.get_mid() == expected && machine.is_active()) {
           return;
         }
       }

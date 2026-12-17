@@ -153,13 +153,11 @@ void exercise_legacy_rsa()
   sdk.signature_verifier.set_modulus_base64(error, base64(bytes.data(), bytes.size()));
   require(!error, "Legacy RSA setup");
 
-  for (const auto& code : {std::string(), std::string(" \t"), std::string("Device\0X", 8)}) {
+  for (const auto& code : {std::string(" \t"), std::string("Device\0X", 8)}) {
     error.reset(api);
     sdk.machine_code_computer.set_machine_code(error, code);
-    if (!code.empty()) {
-      require(!sdk.activate(error, "token", 42, "abc") && error, "Invalid legacy machine code");
-      error.reset(api);
-    }
+    require(!sdk.activate(error, "token", 42, "abc") && error, "Invalid legacy machine code");
+    error.reset(api);
     require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error, "Invalid legacy floating ID");
   }
   error.reset(api);
@@ -181,9 +179,31 @@ void exercise_legacy_rsa()
 
   const std::string prefix = fields + R"("MaxNoOfMachines":1,)";
   http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"","Time":1}]})");
-  require(!sdk.activate(error, "token", 42, "abc") && error, "A blank ID cannot satisfy a device lock");
+  auto locked = sdk.activate(error, "token", 42, "abc");
+  require(locked && !error && http.sent_empty_code && locked->check().is_on_right_machine(""),
+          "A registered empty ID works for legacy node-locked activation");
+  auto saved_locked = sdk.make_license_key(error, locked->to_string());
+  require(saved_locked && !error && saved_locked->check().is_on_right_machine("") &&
+          !saved_locked->check().is_on_right_machine("Other"), "Saved legacy node lock");
+  require(sdk.activate_raw(error, "token", 42, "abc") && !error, "Legacy raw activation with an empty ID");
+
+  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":null,"Time":1},{"Mid":"Other","Time":2}]})");
+  require(!sdk.activate(error, "token", 42, "abc") && error, "An empty ID must have a matching registration");
   error.reset(api);
-  require(!sdk.activate_raw(error, "token", 42, "abc") && error, "Raw activation also needs a zero limit");
+  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"floating:","Time":1,"FloatingExpires":4102444800}]})");
+  auto floating = sdk.activate_floating(error, "token", 42, "abc", 120);
+  require(floating && !error && http.sent_empty_code && http.model_version == "3" &&
+          floating->check().is_on_right_machine("floating:"), "Legacy floating activation with an empty ID");
+  auto saved_floating = sdk.make_license_key(error, floating->to_string());
+  require(saved_floating && !error && saved_floating->check().is_on_right_machine("floating:") &&
+          !saved_floating->check().is_on_right_machine(""), "Saved floating seat stays distinct from a node lock");
+
+  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"floating:","Time":1,"FloatingExpires":1}]})");
+  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error, "An empty ID cannot extend a lease");
+  error.reset(api);
+  http.response = signer.sign(prefix + R"("Block":true,"ActivatedMachines":[{"Mid":"","Time":1}]})");
+  require(!sdk.activate(error, "token", 42, "abc") && error &&
+          error.get_reason(api) == cl::errors::Main::KEY_BLOCKED, "Blocked licenses stay blocked with empty IDs");
 
   const std::string seat = R"("ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":4102444800}]})";
   error.reset(api);

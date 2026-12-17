@@ -562,7 +562,6 @@ basic_Cryptolens<Configuration>::activate_raw
 
   std::string machine_code = machine_code_computer.get_machine_code(e);
 
-  const bool no_device = machine_code.empty();
   auto x = this->activate_( e
                           , std::move(token)
                           , std::move(product_id)
@@ -570,19 +569,6 @@ basic_Cryptolens<Configuration>::activate_raw
                           , std::move(machine_code)
                           , fields_to_return
                           );
-  // Raw activation normally skips device validation. An empty code still needs
-  // a signed zero limit, and a restricted RSA zero cannot override registrations.
-  if (!e && no_device) {
-    auto info = internal::parse_verified_license(e, response_parser, x);
-    if (!e) {
-      auto const& limit = info->get_maxnoofmachines();
-      auto const& machines = info->get_activated_machines();
-      if (!limit || *limit != 0 || (!trust_zero_machine_limit && machines && !machines->empty())) {
-        e.set(api::main(), errors::Subsystem::Main, errors::Main::MACHINE_CODE_NOT_ACTIVATED_OR_NO_KEY_ACTIVATION);
-      }
-    }
-  }
-
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_RAW); return nullopt; }
   return x;
 }
@@ -701,9 +687,7 @@ basic_Cryptolens<Configuration>::activate_
 {
   if (e) { return nullopt; }
 
-  // Empty is allowed only if the signed response permits unlimited devices.
-  if (!internal::valid_key_arguments(token, key) ||
-      (!machine_code.empty() && !internal::valid_machine_code(machine_code))) {
+  if (!internal::valid_key_arguments(token, key) || !internal::valid_legacy_machine_code(machine_code)) {
     e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
   }
@@ -777,7 +761,7 @@ basic_Cryptolens<Configuration>::activate_floating_
 {
   if (e) { return nullopt; }
 
-  if (!internal::valid_key_arguments(token, key) || !internal::valid_machine_code(machine_code)
+  if (!internal::valid_key_arguments(token, key) || !internal::valid_legacy_machine_code(machine_code)
       || floating_time_interval <= 0 || floating_time_interval > INT32_MAX) {
     e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;

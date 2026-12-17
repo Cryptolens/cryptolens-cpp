@@ -77,6 +77,13 @@ void check_machine_registration()
   expect(accepts(historical, "Device", false), "A missing historical ID cannot hide a valid registration.");
   expect(!accepts(R"([{"Mid":null,"Time":10}])", "Other", false), "A missing ID cannot authorize a device.");
   expect(accepts("[]", "", false), "Ordinary unlimited activation does not need a device ID.");
+  expect(accepts(R"([{"Mid":"","Time":10}])", "", false), "An explicit empty ID can match a legacy registration.");
+  expect(!accepts(R"([{"Mid":null,"Time":10}])", "", false), "A null ID cannot match an empty code.");
+  expect(!accepts(R"([{"Time":10}])", "", false), "An omitted ID cannot match an empty code.");
+  expect(accepts(R"([{"Mid":"floating:","Time":10,"FloatingExpires":4102444800}])", "", true),
+         "An empty code can match a current legacy floating seat.");
+  expect(!accepts(R"([{"Mid":"floating:","Time":10}])", "", true), "An empty code still needs a signed lease.");
+  expect(!accepts(seat, "", true), "An empty code cannot claim another device's seat.");
   expect(!accepts(registered, "", false), "An empty ID cannot override a restricted RSA registration.");
   expect(accepts(registered, "Device", false), "A hidden limit can still have a matching device.");
   expect(!accepts(registered, "Other", false), "Zero must not override a signed registration.");

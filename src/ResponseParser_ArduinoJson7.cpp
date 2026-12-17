@@ -127,10 +127,11 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
       auto lease = machine["FloatingExpires"];
       std::uint64_t floating_expires = lease.is<std::uint64_t>() ? lease.as<std::uint64_t>() : 0;
 
-      // Preserve older records with a timestamp and no device ID as nonmatching
-      // registrations. Dropping them could make a restricted RSA license look unlimited.
-      v.emplace_back(mid.isNull() ? std::string() : mid.as<std::string>(), machine["IP"] | "",
-                     machine["Time"].as<std::uint64_t>(), nullopt, floating_expires);
+      // Keep registrations with no ID for restricted RSA limits, but distinguish
+      // them from an explicit empty ID used by older applications.
+      const bool has_mid = !mid.isNull();
+      v.emplace_back(has_mid ? mid.as<std::string>() : std::string(), machine["IP"] | "",
+                     machine["Time"].as<std::uint64_t>(), nullopt, floating_expires, has_mid);
     }
     activated_machines = std::move(v);
   }

@@ -29,6 +29,7 @@ private:
   std::uint64_t time_;
   optional<std::string> friendly_name_;
   std::uint64_t floating_expires_;
+  bool has_mid_;
 public:
   ActivationData
     ( std::string mid
@@ -53,12 +54,14 @@ public:
     , std::uint64_t time
     , optional<std::string> friendly_name
     , std::uint64_t floating_expires
+    , bool has_mid = true
     )
   : mid_(std::move(mid))
   , ip_(std::move(ip))
   , time_(time)
   , friendly_name_(std::move(friendly_name))
   , floating_expires_(floating_expires)
+  , has_mid_(has_mid)
   { }
 
   // Returns the machine id
@@ -75,6 +78,8 @@ public:
   std::uint64_t get_floating_expires() const { return floating_expires_; }
 
   bool is_active() const {
+    // A missing ID must never match a deliberately empty legacy machine code.
+    if (!has_mid_) { return false; }
     if (!internal::is_floating_machine(mid_)) { return true; }
     auto now = std::time(nullptr);
     return now != std::time_t(-1) && floating_expires_ > static_cast<std::uint64_t>(now);
