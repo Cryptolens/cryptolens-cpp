@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../ActivationData.hpp"
 #include "../basic_Error.hpp"
 
 namespace cryptolens_io {
@@ -24,19 +25,23 @@ public:
 
     auto const& machines = license_key_information.get_activated_machines();
     auto const& maxnoofmachines = license_key_information.get_maxnoofmachines();
-    // A restricted RSA token may report a zero limit on a registered license.
-    if (maxnoofmachines && *maxnoofmachines == 0 && (!machines || machines->empty())) {
-      return;
-    }
-
-    if (machines && !expected_machine_code.empty()) {
+    bool unlimited = maxnoofmachines && *maxnoofmachines == 0;
+    if (machines) {
       auto expected = floating ? "floating:" + expected_machine_code : expected_machine_code;
       for (auto const& machine : *machines) {
-        if (machine.get_mid() == expected) { return; }
+        // RSA can report a hidden limit as zero. Never ignore a signed lease.
+        if (!env.trust_zero_machine_limit() || internal::is_floating_machine(machine.get_mid())) {
+          unlimited = false;
+        }
+        if (!expected_machine_code.empty() && machine.get_mid() == expected && machine.is_active()) {
+          return;
+        }
       }
     }
 
-    e.set(api::main(), errors::Subsystem::Main, errors::Main::UNKNOWN_SERVER_REPLY);
+    if (!unlimited) {
+      e.set(api::main(), errors::Subsystem::Main, errors::Main::UNKNOWN_SERVER_REPLY);
+    }
   }
 };
 

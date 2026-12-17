@@ -189,7 +189,7 @@ LicenseKeyChecker::is_on_right_machine(std::string const& machine_code)
 {
   if (key_->get_activated_machines()) {
     for (auto const& m : *(key_->get_activated_machines())) {
-      if (m.get_mid() == machine_code) {
+      if (m.get_mid() == machine_code && m.is_active()) {
         return *this;
       }
     }

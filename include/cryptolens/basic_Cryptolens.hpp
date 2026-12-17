@@ -46,10 +46,12 @@ public:
     , std::string const& machine_code
     , int fields_to_return
     , bool floating
+    , bool trust_zero_machine_limit = false
     )
   : license_key_information_(&license_key_information)
   , product_id_(product_id), key_(&key), machine_code_(&machine_code)
   , fields_to_return_(fields_to_return), floating_(floating)
+  , trust_zero_machine_limit_(trust_zero_machine_limit)
   {}
 
   LicenseKeyInformation const&
@@ -87,6 +89,8 @@ public:
     return floating_;
   }
 
+  bool trust_zero_machine_limit() const { return trust_zero_machine_limit_; }
+
 private:
   LicenseKeyInformation const* license_key_information_;
   int product_id_;
@@ -94,6 +98,7 @@ private:
   std::string const* machine_code_;
   int fields_to_return_;
   bool floating_;
+  bool trust_zero_machine_limit_;
 };
 
 class GetKeyEnvironment {
@@ -350,6 +355,9 @@ public:
     , std::string const& feature
     );
 
+  // Opt in only if the RSA token always exposes the actual machine limit.
+  bool trust_zero_machine_limit = false;
+
   typename Configuration::ResponseParser response_parser;
   typename Configuration::RequestHandler request_handler;
   typename Configuration::SignatureVerifier signature_verifier;
@@ -465,7 +473,8 @@ basic_Cryptolens<Configuration>::activate
   optional<LicenseKeyInformation> y = response_parser.make_license_key_information(e, x);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
-  typename internal::ActivateEnvironment env(*y, product_id, key, machine_code, fields_to_return, false);
+  typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
+                                            fields_to_return, false, trust_zero_machine_limit);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
@@ -597,7 +606,8 @@ basic_Cryptolens<Configuration>::activate_floating
   optional<LicenseKeyInformation> y = response_parser.make_license_key_information(e, x);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 
-  typename internal::ActivateEnvironment env(*y, product_id, key, machine_code, fields_to_return, true);
+  typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
+                                            fields_to_return, true, trust_zero_machine_limit);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 

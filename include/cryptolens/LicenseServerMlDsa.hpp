@@ -34,6 +34,9 @@ struct LicenseOptions {
   // For applications that always require a device registration, even when
   // a restricted RSA token reports a zero limit and no registrations.
   bool require_machine_match = false;
+  // Only for RSA tokens known to expose MaxNoOfMachines. A hidden limit also
+  // reads as zero. Never ignore a floating seat or require_machine_match.
+  bool trust_zero_machine_limit = false;
 };
 
 // Reverify a saved response with the same checks as Activate, without making a request.
@@ -44,6 +47,12 @@ optional<std::string> load_configured_license(
     int floating_time_interval = 0);
 
 namespace detail {
+inline bool valid_machine_code(std::string const& code)
+{
+  return code.find_first_not_of(" \t\r\n\f\v") != std::string::npos &&
+         code.find('\0') == std::string::npos;
+}
+
 optional<LicenseSignatureAlgorithm> select_algorithm(basic_Error& error, LicenseOptions const& options);
 optional<std::string> verify_configured_license(basic_Error& error, std::string const& response_json,
     LicenseOptions const& options, int product_id, std::string const& license_key,
@@ -63,7 +72,7 @@ optional<std::string> request_configured_license(
       base.compare(0, 7, "http://") == 0 ? 7u : 0u;
   if (!scheme_length || base.size() <= scheme_length || base[scheme_length] == '/' ||
       base.find_first_of("@?#") != std::string::npos || license_key.empty() ||
-      floating_time_interval < 0) {
+      (machine_code && !valid_machine_code(*machine_code)) || floating_time_interval < 0) {
     error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
   }

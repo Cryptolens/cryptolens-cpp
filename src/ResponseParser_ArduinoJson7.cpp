@@ -116,16 +116,19 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
       return nullopt;
     }
     std::vector<ActivationData> v;
-    for (auto machine : j["ActivatedMachines"].as<JsonArray>()) {
+    for (auto machine : j["ActivatedMachines"].as<JsonArrayConst>()) {
       // Restricted floating responses can contain a null placeholder.
       if (machine.isNull()) { continue; }
       if (!machine["Mid"].is<const char*>() || !machine["Time"].is<unsigned long>()) {
         e.set(api::main(), errors::Subsystem::Json);
         return nullopt;
       }
+      auto lease = machine["FloatingExpires"];
+      std::uint64_t floating_expires = lease.is<std::uint64_t>() ? lease.as<std::uint64_t>() : 0;
+
       // A missing IP address must not discard the signed machine list.
       v.emplace_back(machine["Mid"].as<std::string>(), machine["IP"] | "",
-                     machine["Time"].as<unsigned long>());
+                     machine["Time"].as<unsigned long>(), nullopt, floating_expires);
     }
     activated_machines = std::move(v);
   }

@@ -1,13 +1,24 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <string>
+#include <utility>
 
 #include "imports/std/optional"
 
 namespace cryptolens_io {
 
 namespace v20190401 {
+
+namespace internal {
+
+inline bool is_floating_machine(std::string const& mid)
+{
+  return mid.find("floating:") == 0 || mid.find("floating-overdraft:") == 0;
+}
+
+} // namespace internal
 
 // An immutable class representing an activated machine
 // for a given serial key
@@ -17,16 +28,14 @@ private:
   std::string ip_;
   std::uint64_t time_;
   optional<std::string> friendly_name_;
+  std::uint64_t floating_expires_;
 public:
   ActivationData
     ( std::string mid
     , std::string ip
     , std::uint64_t time
     )
-  : mid_(std::move(mid))
-  , ip_(std::move(ip))
-  , time_(time)
-  , friendly_name_()
+  : ActivationData(std::move(mid), std::move(ip), time, nullopt, 0)
   { }
 
   ActivationData
@@ -35,10 +44,21 @@ public:
     , std::uint64_t time
     , std::string friendly_name
     )
+  : ActivationData(std::move(mid), std::move(ip), time, std::move(friendly_name), 0)
+  { }
+
+  ActivationData
+    ( std::string mid
+    , std::string ip
+    , std::uint64_t time
+    , optional<std::string> friendly_name
+    , std::uint64_t floating_expires
+    )
   : mid_(std::move(mid))
   , ip_(std::move(ip))
   , time_(time)
-  , friendly_name_(friendly_name)
+  , friendly_name_(std::move(friendly_name))
+  , floating_expires_(floating_expires)
   { }
 
   // Returns the machine id
@@ -49,6 +69,16 @@ public:
 
   // Returns the time the machine was activated the first time
   std::uint64_t get_time() const { return time_; }
+
+  // A floating seat is valid only until the signed Unix timestamp, even
+  // when the application opts out of checking the license's own expiry.
+  std::uint64_t get_floating_expires() const { return floating_expires_; }
+
+  bool is_active() const {
+    if (!internal::is_floating_machine(mid_)) { return true; }
+    auto now = std::time(nullptr);
+    return now != std::time_t(-1) && floating_expires_ > static_cast<std::uint64_t>(now);
+  }
 
   // Returns an optional with the friendly name for the machine. If the machine does not have a friendly name, the optional is empty and otherwise contains a string with the friendly name
   optional<std::string> const& get_friendly_name() const { return friendly_name_; }

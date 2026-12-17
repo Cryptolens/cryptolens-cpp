@@ -57,25 +57,46 @@ void check_machine_registration()
   cryptolens::Error error;
   cryptolens::ResponseParser_ArduinoJson7 parser(error);
   cryptolens::OnValidMachineValidator_<Environment> validator(error);
+  bool trust_limit = false;
   auto accepts = [&](const std::string& devices, const std::string& machine, bool floating) -> bool {
     error.reset();
     auto license = parser.make_license_key_information_unsafe(error,
         license_json("\"F5\":true,\"MaxNoOfMachines\":0,\"ActivatedMachines\":" + devices + ","));
     if (!license || error) { return false; }
     const std::string key = "ABC";
-    Environment env(*license, 1, key, machine, 0, floating);
+    Environment env(*license, 1, key, machine, 0, floating, trust_limit);
     validator.validate(error, env);
     return !error;
   };
 
   const std::string registered = R"([{"Mid":"Device","IP":null,"Time":10}])";
-  const std::string seat = R"([null,{"Mid":"floating:Device","Time":10}])";
+  const std::string seat = R"([null,{"Mid":"floating:Device","Time":10,"FloatingExpires":4102444800}])";
+  const std::string expired = R"([{"Mid":"floating:Device","Time":10,"FloatingExpires":1}])";
+  const std::string missing = R"([{"Mid":"floating:Device","Time":10}])";
   expect(accepts(registered, "Device", false), "A hidden limit can still have a matching device.");
   expect(!accepts(registered, "Other", false), "Zero must not override a signed registration.");
   expect(accepts(seat, "Device", true), "Keep a floating seat after a null entry.");
   expect(!accepts(seat, "Other", true), "Keep the floating seat bound to its machine.");
   expect(accepts("[]", "Other", true), "An unlimited license needs no floating seat.");
   expect(!accepts("[{}]", "Other", false), "Invalid entries must not look like unlimited access.");
+  expect(!accepts(expired, "Device", true), "Reject expired leases.");
+  expect(!accepts(missing, "Device", true), "Reject seats without a signed expiry.");
+
+  trust_limit = true;
+  expect(accepts(registered, "Other", false), "A confirmed unlimited license can retain old registrations.");
+  expect(accepts(registered, "Other", true), "Old registrations do not require a new lease.");
+  expect(!accepts(expired, "Device", true), "A trusted zero cannot extend an expired lease.");
+  expect(!accepts(seat, "Other", true), "A trusted zero cannot transfer a floating seat.");
+
+  auto check_saved = [&](const std::string& devices) -> bool {
+    error.reset();
+    auto license = parser.make_license_key_information_unsafe(error,
+        license_json("\"F5\":true,\"ActivatedMachines\":" + devices + ","));
+    return license && !error && license->check().is_on_right_machine("floating:Device");
+  };
+  expect(check_saved(seat), "Allow an active saved lease.");
+  expect(!check_saved(expired), "Reject an expired saved lease.");
+  expect(!check_saved(missing), "Reject a missing saved lease expiry.");
 }
 
 void signed_integer_values_are_preserved()

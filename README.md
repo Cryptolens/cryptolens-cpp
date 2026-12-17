@@ -438,21 +438,41 @@ int main()
 }
 ```
 
-Replace the example values with your own. Use a stable machine code for each device.
+Replace the example values with your own. Use a stable, nonempty machine code for each
+device. If you cannot identify the device, skip activation. The configured API rejects
+empty or whitespace-only machine codes before sending a request.
 The access token needs permission to activate the license and return its key.
 If an existing RSA token hides the key, the original RSA API still works as before.
 The configured methods return `ACCESS_DENIED` if a signed RSA response omits the key.
 
-Activation checks the product ID, license key, expiry and machine registration.
-License keys ignore ASCII letter case. Machine codes are case-sensitive. If you previously
-used `IgnoreExpires`, set `options.check_expiry = false` to keep that behavior.
-For floating licenses, replace `0` with the lease interval in seconds. If the license allows
-unlimited devices, Devolens does not issue a lease, even when you supply an interval.
+Activation and offline loading check the product ID, license key, block status, expiry and
+machine registration. Both require a signed Boolean `Block` field. License keys ignore ASCII
+letter case. Machine codes are case-sensitive. If you previously used `IgnoreExpires`, set
+`options.check_expiry = false` to skip the license expiry check.
 
-A restricted RSA token can hide the machine limit by returning zero. The SDK still checks
-any signed device registrations. If your application always requires a registration, set
-`options.require_machine_match = true` for both activation and offline use. This also covers
-responses where the token hides the limit and the license lists no devices.
+For floating licenses, replace `0` with the lease interval in seconds. A floating seat
+requires a signed `FloatingExpires` timestamp in the future, even with `IgnoreExpires`.
+This also applies to the original RSA `activate_floating` method and to
+`is_on_right_machine` when checking a saved `floating:` machine ID. Rebuild applications
+and the library together when upgrading because `ActivationData` now stores the lease expiry.
+
+### Changing a license to unlimited devices
+
+Devolens can retain old device registrations when you set **Maximum Number of Machines**
+to zero. ML-DSA omits a hidden limit, so an explicit zero lets new devices activate even
+when old registrations remain. Devolens issues no floating seat for an unlimited license.
+
+RSA can report a hidden limit as zero. By default, the SDK still enforces any signed
+registrations in that case. If you know that your RSA tokens always expose the actual
+machine limit, set `options.trust_zero_machine_limit = true` for activation and offline
+loading. With the original RSA API, set `cryptolens_handle.trust_zero_machine_limit = true`
+before activation. A signed floating seat still requires a matching device and a valid lease.
+
+For applications that always require a matching registration, including local named
+assignments, set `options.require_machine_match = true`. This takes precedence over
+`trust_zero_machine_limit` and also applies when the license lists no devices.
+
+### Retrieving a license
 
 To inspect a license without activating it, call
 `cl::get_key_configured(error, transport, options, token, product_id, key)`.

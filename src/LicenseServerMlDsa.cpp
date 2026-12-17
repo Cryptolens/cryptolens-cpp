@@ -9,6 +9,7 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 
+#include "ActivationData.hpp"
 #include "base64.hpp"
 #include "cryptolens_internals.hpp"
 #include "validators/CorrectKeyValidator.hpp"
@@ -70,6 +71,10 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
                       std::string const& machine_code, bool floating, LicenseOptions const& options)
 {
   using namespace errors;
+  if (!license["Block"].is<bool>()) {
+    error.set(api::main(), Subsystem::Json);
+    return false;
+  }
   if (license["Block"].as<bool>()) {
     error.set(api::main(), Subsystem::Main, Main::KEY_BLOCKED);
     return false;
@@ -86,34 +91,40 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
     return false;
   }
 
-  // The RSA projection can encode a hidden limit as zero. A signed assignment
-  // still binds the license to its device, including a floating lease.
   auto machines = license["ActivatedMachines"];
   if (!machines.isNull() && !machines.is<ArduinoJson::JsonArrayConst>()) {
     error.set(api::main(), Subsystem::Json);
     return false;
   }
-  bool has_assignments = false;
+
+  // Disabling node locking leaves existing registrations in the response.
+  // ML-DSA omits a hidden limit. RSA can report it as zero.
+  auto limit = license["MaxNoOfMachines"];
+  bool unlimited = !options.require_machine_match && limit.is<int>() && limit.as<int>() == 0;
+  bool trust_limit = options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44 ||
+                     options.trust_zero_machine_limit;
   auto expected = floating ? "floating:" + machine_code : machine_code;
+
   for (auto machine : machines.as<ArduinoJson::JsonArrayConst>()) {
     // A restricted response may have a null entry before the floating seat.
     if (machine.isNull()) { continue; }
-    has_assignments = true;
-    if (machine_code.empty() || !machine["Mid"].is<const char*>() ||
-        machine["Mid"].as<std::string>() != expected) {
-      continue;
+    if (!machine["Mid"].is<const char*>()) {
+      error.set(api::main(), Subsystem::Json);
+      return false;
     }
-    if (!floating) { return true; }
+
+    auto mid = machine["Mid"].as<std::string>();
+    bool seat = v20190401::internal::is_floating_machine(mid);
+    if (!trust_limit || seat) { unlimited = false; }
+    if (mid != expected) { continue; }
+    if (!seat) { return true; }
+
     auto lease = machine["FloatingExpires"];
     if (now != std::time_t(-1) && lease.is<std::uint64_t>() &&
         lease.as<std::uint64_t>() > static_cast<std::uint64_t>(now)) { return true; }
   }
 
-  // SKM issues no lease for unlimited licenses, even if an interval was requested.
-  auto limit = license["MaxNoOfMachines"];
-  if (!options.require_machine_match && !has_assignments && limit.is<int>() && limit.as<int>() == 0) {
-    return true;
-  }
+  if (unlimited) { return true; }
 
   error.set(api::main(), Subsystem::Main, Main::MACHINE_CODE_NOT_ACTIVATED_OR_NO_KEY_ACTIVATION);
   return false;
@@ -236,7 +247,7 @@ optional<std::string> load_configured_license(basic_Error& error, LicenseOptions
     std::string const& machine_code, int floating_time_interval)
 {
   if (error) { return nullopt; }
-  if (floating_time_interval < 0) {
+  if (!detail::valid_machine_code(machine_code) || floating_time_interval < 0) {
     return fail(error, errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
   }
   auto algorithm = detail::select_algorithm(error, options);
