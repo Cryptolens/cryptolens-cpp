@@ -1,6 +1,15 @@
 #include <cryptolens/LicenseServerMlDsa.hpp>
 #include <openssl/evp.h>
 #include <openssl/x509.h>
+#include <openssl/bn.h>
+
+#include <cryptolens/basic_Cryptolens.hpp>
+#include <cryptolens/MachineCodeComputer_static.hpp>
+#ifdef _WIN32
+#include <cryptolens/Configuration_Windows.hpp>
+#else
+#include <cryptolens/Configuration_Unix.hpp>
+#endif
 
 #include <iostream>
 #include <memory>
@@ -82,6 +91,8 @@ struct Signer {
 };
 
 struct Transport {
+  Transport() = default;
+  explicit Transport(cl::basic_Error&) {}
   std::string response;
   int calls = 0;
   bool offline = false;
@@ -101,8 +112,85 @@ struct Transport {
       return parent.response;
     }
   };
-  Request post_request(cl::basic_Error&, const char*, const char*) { return Request{*this}; }
+  Request post_request(cl::basic_Error&, const char*, const char*) {
+    model_version.clear();
+    return Request{*this};
+  }
 };
+
+// Use the platform RSA verifier and the normal validators. Only the HTTP request is simulated.
+#ifdef _WIN32
+using NativeConfiguration = cl::Configuration_Windows_CheckExpires<cl::MachineCodeComputer_static>;
+#else
+using NativeConfiguration = cl::Configuration_Unix_CheckExpires<cl::MachineCodeComputer_static>;
+#endif
+
+struct LegacyConfiguration : NativeConfiguration {
+  using RequestHandler = Transport;
+};
+
+void exercise_legacy_rsa()
+{
+  Signer signer(false);
+  BIGNUM* n = nullptr;
+  require(EVP_PKEY_get_bn_param(signer.key.get(), "n", &n) == 1, "Missing RSA modulus");
+  std::unique_ptr<BIGNUM, decltype(&BN_free)> modulus(n, BN_free);
+  std::vector<unsigned char> bytes(BN_num_bytes(n));
+  require(BN_bn2bin(n, bytes.data()) == static_cast<int>(bytes.size()), "RSA modulus encoding failed");
+
+  cl::basic_Error error;
+  cl::api::main api;
+  cl::basic_Cryptolens<LegacyConfiguration> sdk(error);
+  auto& http = sdk.request_handler;
+  sdk.signature_verifier.set_modulus_base64(error, base64(bytes.data(), bytes.size()));
+  require(!error, "Legacy RSA setup");
+
+  for (const auto& code : {std::string(), std::string(" \t"), std::string("Device\0X", 8)}) {
+    error.reset(api);
+    sdk.machine_code_computer.set_machine_code(error, code);
+    require(!sdk.activate(error, "token", 42, "abc") && error, "Invalid legacy machine code");
+    error.reset(api);
+    require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error, "Invalid legacy floating ID");
+  }
+  error.reset(api);
+  sdk.machine_code_computer.set_machine_code(error, "Device");
+  require(!sdk.activate_floating(error, "token", 42, "abc", 0) && error && http.calls == 0,
+          "Invalid legacy activation must not register a device");
+
+  const std::string prefix = R"({"ProductId":42,"Key":"AbC","Created":1,"Period":1,"SignDate":1,)"
+      R"("TrialActivation":false,"Expires":4102444800,"MaxNoOfMachines":1,)"
+      R"("F1":true,"F2":false,"F3":false,"F4":false,"F5":false,"F6":false,"F7":false,"F8":false,)";
+  const std::string seat = R"("ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":4102444800}]})";
+  error.reset(api);
+  http.response = signer.sign(prefix + R"("Block":false,)" + seat);
+  auto license = sdk.get_key(error, "token", 42, "abc");
+  require(license && !error && http.model_version == "3" &&
+          license->check().is_on_right_machine("floating:Device"), "GetKey must request signed leases");
+  require(sdk.activate_floating(error, "token", 42, "ABC", 120) && !error &&
+          http.model_version == "3", "Legacy floating activation");
+  auto saved = sdk.make_license_key(error, license->to_string());
+  require(saved && !error && saved->check().has_feature(1) &&
+          saved->check().is_on_right_machine("floating:Device"), "Legacy saved seat");
+
+  http.response = signer.sign(prefix + R"("Block":true,)" + seat);
+  require(sdk.get_key(error, "token", 42, "abc") && !error, "Blocked licenses remain inspectable");
+  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error &&
+          error.get_reason(api) == cl::errors::Main::KEY_BLOCKED, "Blocked floating license");
+  error.reset(api);
+  require(!sdk.activate(error, "token", 42, "abc") && error &&
+          error.get_reason(api) == cl::errors::Main::KEY_BLOCKED, "Blocked activation");
+
+  for (const auto& response : {std::string("invalid"), signer.sign("{}"), signer.sign("{}", true),
+                               std::string(R"({"result":0,"licenseKey":"e30=","signature":" "})")}) {
+    error.reset(api);
+    auto result = cryptolens_io::v20190401::handle_activate(
+        error, sdk.response_parser, sdk.signature_verifier, response);
+    require(!result && error, "Legacy failures return an empty optional");
+  }
+  error.reset(api);
+  sdk.signature_verifier.set_modulus_base64(error, "");
+  require(static_cast<bool>(error), "Empty RSA modulus");
+}
 
 void exercise(bool ml)
 {
@@ -139,6 +227,16 @@ void exercise(bool ml)
   require(get() && !error && saved == handler.response, "GetKey round trip");
   const auto cached = saved;
   int initial_calls = handler.calls;
+  const std::string truncated("abc\0other", 9);
+  require(!cl::activate_configured(error, handler, options, "token", 42, truncated, "Device") && error,
+          "Do not send a truncated license key");
+  error.reset(api);
+  require(!cl::get_key_configured(error, handler, options, truncated, 42, "abc") && error,
+          "Do not send a truncated token");
+  const auto original_url = options.server_url;
+  options.server_url += std::string("\0ignored", 8);
+  require(!activate(0) && error && handler.calls == initial_calls, "Do not send a truncated server URL");
+  options.server_url = original_url;
   for (const auto& code : {std::string(), std::string(" \t"), std::string("Device\0X", 8)}) {
     error.reset(api);
     require(!cl::activate_configured(error, handler, options, "token", 42, "aBc", code, 120, &saved)
@@ -321,6 +419,7 @@ void exercise(bool ml)
 int main()
 {
   try {
+    exercise_legacy_rsa();
     exercise(false);
     exercise(true);
     return 0;

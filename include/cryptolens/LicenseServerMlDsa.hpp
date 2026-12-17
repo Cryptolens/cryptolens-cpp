@@ -2,6 +2,7 @@
 
 #include <string>
 #include "basic_Error.hpp"
+#include "cryptolens_internals.hpp"
 #include "imports/std/optional"
 
 namespace cryptolens_io {
@@ -59,12 +60,6 @@ optional<std::string> load_configured_license(
     int floating_time_interval = 0);
 
 namespace detail {
-inline bool valid_machine_code(std::string const& code)
-{
-  return code.find_first_not_of(" \t\r\n\f\v") != std::string::npos &&
-         code.find('\0') == std::string::npos;
-}
-
 optional<LicenseSignatureAlgorithm> select_algorithm(basic_Error& error, LicenseOptions const& options);
 optional<std::string> verify_configured_license(basic_Error& error, std::string const& response_json,
     LicenseOptions const& options, int product_id, std::string const& license_key,
@@ -83,8 +78,10 @@ optional<std::string> request_configured_license(
   auto scheme_length = base.compare(0, 8, "https://") == 0 ? 8u :
       base.compare(0, 7, "http://") == 0 ? 7u : 0u;
   if (!scheme_length || base.size() <= scheme_length || base[scheme_length] == '/' ||
-      base.find_first_of("@?#") != std::string::npos || license_key.empty() ||
-      (machine_code && !valid_machine_code(*machine_code)) || floating_time_interval < 0) {
+      base.find_first_of("@?#") != std::string::npos || base.find('\0') != std::string::npos ||
+      !v20190401::internal::valid_key_arguments(token, license_key) ||
+      (machine_code && !v20190401::internal::valid_machine_code(*machine_code)) ||
+      floating_time_interval < 0) {
     error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
   }

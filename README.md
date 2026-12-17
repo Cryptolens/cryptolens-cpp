@@ -126,7 +126,9 @@ above corresponds to the following value on the website
 <RSAKeyValue><Modulus>ABCDEFGHI1234</Modulus><Exponent>ABCD</Exponent></RSAKeyValue>
 ```
 
-In this example we set the machine code used to `"289jf2afs3"`.
+In this example we set the machine code to `"289jf2afs3"`. Replace it with a stable,
+nonempty ID for the current device. Activation rejects missing or whitespace-only
+IDs before sending a request. For `activate_floating`, pass a positive interval in seconds.
 
 Now that the handle class has been set up, we can attempt to activate a license key
 
@@ -164,8 +166,9 @@ will be empty, and dereferencing it will result in undefined behaviour.
 If no error occurs we can inspect the `LicenseKey` object for information as follows
 
 ```cpp
-if (license_key->check().has_expired(1234567)) {
-  // Above, the value 1234567 represents the current time as a unix timestamp in seconds
+// Include <ctime> for std::time.
+const auto now = std::time(nullptr);
+if (now == std::time_t(-1) || license_key->check().has_expired(now)) {
 
   std::cout << "Your subscription has expired." << std::endl;
   return 1;
@@ -331,6 +334,9 @@ Cryptolens cryptolens_handle(e);
 cryptolens_handle.signature_verifier.set_modulus_base64(e, "ABCDEFGHI1234");
 cryptolens_handle.signature_verifier.set_exponent_base64(e, "ABCD");
 
+// When using MachineCodeComputer_static, supply the current device ID.
+cryptolens_handle.machine_code_computer.set_machine_code(e, "YOUR_MACHINE_CODE");
+
 cryptolens::optional<cryptolens::LicenseKey> license_key =
   cryptolens_handle.activate
     ( e, // Object used for reporting if an error occured
@@ -358,6 +364,11 @@ cryptolens::optional<cryptolens::LicenseKey> license_key =
 if (e) { handle_error(e); return 1; }
 ```
 
+`make_license_key` verifies the signature and parses the license. Check the expected
+product, license key, block status, expiry and device before granting access. For a
+floating seat, check `license_key->check().is_on_right_machine("floating:" + machine_code)`
+with the current device's `std::string` ID. The signed lease must still be valid.
+
 A full working version of the code above can be found as _example_offline.cpp_ among the examples.
 
 ## HTTPS requests outside the library
@@ -366,7 +377,7 @@ In some cases it may be needlessly complex to have the Cryptolens library be res
 for initiating the HTTPS request to the Web API, instead it might be easier to have some
 other part of the application that does the HTTPS request, and then only use this library
 for making sure that the cryptographic signatures are valid. This can be accomplished
-by using the `handle_activate()` function as follows
+by using `make_license_key()` as follows
 
 ```cpp
 std::string web_api_response; // Some other part of the code creates and populates this object

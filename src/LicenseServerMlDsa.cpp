@@ -140,7 +140,7 @@ optional<LicenseSignatureAlgorithm> detail::select_algorithm(basic_Error& error,
                                                              LicenseOptions const& options)
 {
   auto const& text = options.public_key;
-  if (!text.empty() && text.size() <= INT_MAX) {
+  if (!text.empty() && text.size() <= INT_MAX && text.find('\0') == std::string::npos) {
     auto key = read_signing_key(text, true);
     if (key) {
       auto requested = options.signature_algorithm;
@@ -165,7 +165,8 @@ optional<std::string> detail::verify_configured_license(basic_Error& error,
 {
   using namespace errors;
   if (error) { return nullopt; }
-  if (license_key.empty() || options.public_key.size() > INT_MAX) {
+  if (license_key.empty() || license_key.find('\0') != std::string::npos ||
+      options.public_key.size() > INT_MAX) {
     return fail(error, Subsystem::Main, Main::INCORRECT_INPUT_PARAMETER);
   }
 
@@ -251,7 +252,7 @@ optional<std::string> load_configured_license(basic_Error& error, LicenseOptions
     std::string const& machine_code, int floating_time_interval)
 {
   if (error) { return nullopt; }
-  if (!detail::valid_machine_code(machine_code) || floating_time_interval < 0) {
+  if (!v20190401::internal::valid_machine_code(machine_code) || floating_time_interval < 0) {
     return fail(error, errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
   }
   auto algorithm = detail::select_algorithm(error, options);

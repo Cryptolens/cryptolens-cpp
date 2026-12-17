@@ -1,5 +1,3 @@
-#include <algorithm>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -197,11 +195,14 @@ RequestHandler_WinHTTP_PostBuilder::make(basic_Error & e)
     result = WinHttpQueryDataAvailable(hRequest, &bytes);
     if (!result) { e.set(api, Subsystem::RequestHandler, err::WINHTTP_QUERY_DATA_AVAILABLE_FAILED, GetLastError()); goto cleanup; }
 
-    resp_temp.resize((size_t)bytes+1, ' '); // Add one so length isn't zero which formally would give UB for operator[] below
-    result = WinHttpReadData(hRequest, &resp_temp[0], bytes, NULL);
+    if (bytes == 0) { break; }
+    resp_temp.resize(bytes);
+    DWORD bytes_read = 0;
+    result = WinHttpReadData(hRequest, resp_temp.data(), bytes, &bytes_read);
     if (!result) { e.set(api, Subsystem::RequestHandler, err::WINHTTP_READ_DATA_FAILED, GetLastError()); goto cleanup; }
 
-    std::copy(resp_temp.begin(), resp_temp.begin() + bytes, std::back_inserter(response));
+    if (bytes_read == 0) { break; }
+    response.append(resp_temp.data(), bytes_read);
   } while (bytes > 0);
 
 cleanup:

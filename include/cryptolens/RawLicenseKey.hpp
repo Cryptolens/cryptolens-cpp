@@ -56,7 +56,7 @@ public:
 
     optional<std::vector<unsigned char>> decoded = ::cryptolens_io::v20190401::internal::b64_decode(base64_license);
 
-    if (!decoded) {
+    if (!decoded || decoded->empty() || signature.empty()) {
       e.set(api::main(), errors::Subsystem::Base64);
       return nullopt;
     }
@@ -72,6 +72,7 @@ public:
           )
         );
     } else {
+      if (!e) { e.set(api::main(), errors::Subsystem::SignatureVerifier); }
       return nullopt;
     }
   }
