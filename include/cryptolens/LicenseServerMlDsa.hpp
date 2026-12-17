@@ -15,7 +15,8 @@ optional<std::string> verify_local_ml_dsa_license(
     int product_id,
     std::string const& license_key);
 
-// Reads a hosted .skm file and verifies it with the trusted publisher key.
+// Like verify_local_ml_dsa_license, this only authenticates the signed claims.
+// Use load_configured_license to apply activation checks to the saved response.
 optional<std::string> verify_ml_dsa_activation_file(
     std::string const& path,
     std::string const& trusted_publisher_key_pem,
@@ -28,40 +29,51 @@ struct LicenseOptions {
   std::string public_key;
   LicenseSignatureAlgorithm signature_algorithm = LicenseSignatureAlgorithm::Auto;
   std::string server_url = "https://api.cryptolens.io";
+  // Equivalent to the existing CheckExpires / IgnoreExpires configurations.
+  bool check_expiry = true;
 };
 
+// Reverify a saved response with the same checks as Activate, without making a request.
+// For a floating license, pass the same positive interval as at activation.
+optional<std::string> load_configured_license(
+    basic_Error& error, LicenseOptions const& options, std::string const& response_json,
+    int product_id, std::string const& license_key, std::string const& machine_code,
+    int floating_time_interval = 0);
+
 namespace detail {
-optional<LicenseSignatureAlgorithm> detect_signature_algorithm(std::string const& public_key);
-optional<std::string> verify_configured_license(std::string const& response_json,
-    LicenseOptions const& options, int product_id, std::string const& license_key);
+optional<LicenseSignatureAlgorithm> select_algorithm(basic_Error& error, LicenseOptions const& options);
+optional<std::string> verify_configured_license(basic_Error& error, std::string const& response_json,
+    LicenseOptions const& options, int product_id, std::string const& license_key,
+    std::string const* machine_code, bool floating);
 
 template<typename RequestHandler>
 optional<std::string> request_configured_license(
-    basic_Error& error, RequestHandler& request_handler, char const* endpoint,
-    LicenseOptions const& options, std::string const& token,
-    int product_id, std::string const& license_key, std::string const* machine_code,
-    int floating_time_interval)
+    basic_Error& error, RequestHandler& request_handler, LicenseOptions const& options,
+    std::string const& token, int product_id, std::string const& license_key,
+    std::string const* machine_code, int floating_time_interval, std::string* signed_response)
 {
-  if (error || options.public_key.empty()) { return nullopt; }
-  auto algorithm = detect_signature_algorithm(options.public_key);
-  if (!algorithm || (options.signature_algorithm != LicenseSignatureAlgorithm::Auto &&
-                     options.signature_algorithm != *algorithm)) { return nullopt; }
-  auto selected = options;
-  selected.signature_algorithm = *algorithm;
+  if (signed_response) { signed_response->clear(); }
+  auto algorithm = select_algorithm(error, options);
+  if (!algorithm) { return nullopt; }
 
   auto base = options.server_url;
   auto scheme_length = base.compare(0, 8, "https://") == 0 ? 8u :
       base.compare(0, 7, "http://") == 0 ? 7u : 0u;
   if (!scheme_length || base.size() <= scheme_length || base[scheme_length] == '/' ||
-      base.find_first_of("@?#") != std::string::npos) { return nullopt; }
+      base.find_first_of("@?#") != std::string::npos || license_key.empty() ||
+      floating_time_interval < 0) {
+    error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
+    return nullopt;
+  }
   while (base.back() == '/') { base.pop_back(); }
 
+  auto endpoint = machine_code ? "/api/key/Activate" : "/api/key/GetKey";
   auto request = request_handler.post_request(error, base.c_str(), endpoint);
   auto product = std::to_string(product_id);
   request.add_argument(error, "token", token.c_str())
          .add_argument(error, "ProductId", product.c_str())
          .add_argument(error, "Key", license_key.c_str());
-  if (selected.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44) {
+  if (*algorithm == LicenseSignatureAlgorithm::MlDsa44) {
     request.add_argument(error, "LicenseFormat", "MLDsaV1");
   } else {
     request.add_argument(error, "Sign", "true")
@@ -74,55 +86,49 @@ optional<std::string> request_configured_license(
            .add_argument(error, "FloatingTimeInterval", interval.c_str());
   }
 
+  if (error) { return nullopt; }
   auto response = request.make(error);
   if (error) { return nullopt; }
-  return verify_configured_license(response, selected, product_id, license_key);
-}
-
-template<typename RequestHandler>
-optional<std::string> request_hosted_ml_dsa_license(
-    basic_Error& error, RequestHandler& request_handler, char const* endpoint,
-    std::string const& token, std::string const& trusted_publisher_key_pem,
-    int product_id, std::string const& license_key, std::string const* machine_code)
-{
-  if (error) { return nullopt; }
-  auto algorithm = detect_signature_algorithm(trusted_publisher_key_pem);
-  if (!algorithm || *algorithm != LicenseSignatureAlgorithm::MlDsa44) { return nullopt; }
-
-  auto request = request_handler.post_request(error, "api.cryptolens.io", endpoint);
-  auto product = std::to_string(product_id);
-  request.add_argument(error, "token", token.c_str())
-         .add_argument(error, "ProductId", product.c_str())
-         .add_argument(error, "Key", license_key.c_str())
-         .add_argument(error, "LicenseFormat", "MLDsaV1");
-  if (machine_code) {
-    request.add_argument(error, "MachineCode", machine_code->c_str());
-  }
-
-  auto response = request.make(error);
-  if (error) { return nullopt; }
-  return verify_local_ml_dsa_license(response, trusted_publisher_key_pem, product_id, license_key);
+  auto selected = options;
+  selected.signature_algorithm = *algorithm;
+  auto claims = verify_configured_license(error, response, selected, product_id, license_key,
+                                          machine_code, floating_time_interval > 0);
+  if (claims && signed_response) { signed_response->swap(response); }
+  return claims;
 }
 } // namespace detail
 
-// Activate and GetKey return verified claims using the algorithm and trusted key in options.
+// Both methods return verified license claims. The optional output receives the original
+// signed response only on success. Save that response for offline verification.
 template<typename RequestHandler>
 optional<std::string> activate_configured(
     basic_Error& error, RequestHandler& request_handler, LicenseOptions const& options,
     std::string const& token, int product_id, std::string const& license_key,
-    std::string const& machine_code, int floating_time_interval = 0)
+    std::string const& machine_code, int floating_time_interval = 0,
+    std::string* signed_response = nullptr)
 {
-  return detail::request_configured_license(error, request_handler, "/api/key/Activate",
-      options, token, product_id, license_key, &machine_code, floating_time_interval);
+  if (error) { return nullopt; }
+  auto result = detail::request_configured_license(error, request_handler, options, token,
+      product_id, license_key, &machine_code, floating_time_interval, signed_response);
+  if (error) {
+    error.set_call(api::main(), floating_time_interval > 0 ? errors::Call::BASIC_CRYPTOLENS_ACTIVATE_FLOATING
+                                                          : errors::Call::BASIC_CRYPTOLENS_ACTIVATE);
+  }
+  return result;
 }
 
+// GetKey can return an expired or blocked license for inspection.
 template<typename RequestHandler>
 optional<std::string> get_key_configured(
     basic_Error& error, RequestHandler& request_handler, LicenseOptions const& options,
-    std::string const& token, int product_id, std::string const& license_key)
+    std::string const& token, int product_id, std::string const& license_key,
+    std::string* signed_response = nullptr)
 {
-  return detail::request_configured_license(error, request_handler, "/api/key/GetKey",
-      options, token, product_id, license_key, nullptr, 0);
+  if (error) { return nullopt; }
+  auto result = detail::request_configured_license(error, request_handler, options, token,
+      product_id, license_key, nullptr, 0, signed_response);
+  if (error) { error.set_call(api::main(), errors::Call::BASIC_CRYPTOLENS_GET_KEY); }
+  return result;
 }
 
 // Activates a hosted license and returns its verified claims as JSON.
@@ -130,20 +136,28 @@ template<typename RequestHandler>
 optional<std::string> activate_hosted_ml_dsa_license(
     basic_Error& error, RequestHandler& request_handler, std::string const& token,
     std::string const& trusted_publisher_key_pem, int product_id,
-    std::string const& license_key, std::string const& machine_code)
+    std::string const& license_key, std::string const& machine_code,
+    std::string* signed_response = nullptr)
 {
-  return detail::request_hosted_ml_dsa_license(error, request_handler, "/api/key/Activate",
-      token, trusted_publisher_key_pem, product_id, license_key, &machine_code);
+  LicenseOptions options;
+  options.public_key = trusted_publisher_key_pem;
+  options.signature_algorithm = LicenseSignatureAlgorithm::MlDsa44;
+  return activate_configured(error, request_handler, options, token, product_id, license_key,
+                             machine_code, 0, signed_response);
 }
 
 // Retrieves and verifies a hosted license without activating a device.
 template<typename RequestHandler>
 optional<std::string> get_hosted_ml_dsa_license(
     basic_Error& error, RequestHandler& request_handler, std::string const& token,
-    std::string const& trusted_publisher_key_pem, int product_id, std::string const& license_key)
+    std::string const& trusted_publisher_key_pem, int product_id, std::string const& license_key,
+    std::string* signed_response = nullptr)
 {
-  return detail::request_hosted_ml_dsa_license(error, request_handler, "/api/key/GetKey",
-      token, trusted_publisher_key_pem, product_id, license_key, nullptr);
+  LicenseOptions options;
+  options.public_key = trusted_publisher_key_pem;
+  options.signature_algorithm = LicenseSignatureAlgorithm::MlDsa44;
+  return get_key_configured(error, request_handler, options, token, product_id, license_key,
+                            signed_response);
 }
 #endif
 

@@ -13,6 +13,7 @@ If you are already familiar with the .NET version of the library, we have summar
 - [Example projects](#example-projects)
   - [CMake](#cmake) (for Linux)
   - [Visual Studio](#visual-studio) (for Windows)
+- [RSA and ML-DSA-44](#rsa-and-ml-dsa-44)
 - [Library overview](#library-overview)
 - [Error handling](#error-handling)
 - [Offline activation](#offline-activation)
@@ -90,10 +91,9 @@ library. We currently support the following `Configurations` and `MachineCodeCom
 
 | Configuration                         | Description                                           |
 | -----------------------------------   | ----------------------------------------------------- |
-| `Configuration_Unix_IgnoreExpires`    | Suggested default configuration for Unix-like systems. Use s ArduinoJson 5, libcurl and OpenSSL. Does not check if the license key has expired against the system time. |
-| `Configuration_Unix_CheckExpires`     | Same as `Configuration_Unix`, but additionally checks if the license key has expired against the system time. |
-| `Configuration_Windows_IgnoreExpires` | Suggested default configuration for Windows based systems. Uses ArduinoJson 5, WinHTTP and CryptoAPI. Does not check if the license key has expired against the system time. |
-| `Configuration_Windows_CheckExpires`  | Same as `Configuration_Windows`, but additionally checks if the license key has expired against the system time. |
+| `Configuration_Unix` or `Configuration_Unix_CheckExpires` | Uses libcurl and OpenSSL. Checks expiry using the system clock. |
+| `Configuration_Windows` or `Configuration_Windows_CheckExpires` | Uses WinHTTP and CryptoAPI. Checks expiry using the system clock. |
+| `Configuration_Unix_IgnoreExpires` or `Configuration_Windows_IgnoreExpires` | Skips the expiry check for applications that handle expiry themselves. |
 
 | MachineCodeComputer                            | Description                                     |
 | ---------------------------------------------- | ----------------------------------------------- |
@@ -118,10 +118,9 @@ cryptolens_handle.signature_verifier.set_exponent_base64(e, "ABCD");
 cryptolens_handle.machine_code_computer.set_machine_code(e, "289jf2afs3");
 ```
 
-Here the strings `"ABCDEFGHI1234"` and `"ABCD"` needs to be replaced by your public keys. These
-can be found when logged in on Cryptolens.io from the menu in the top-right corner
-("Hello username\!") and then _Security Settings_. The example above corresponds to
-the following value on the website
+Replace `"ABCDEFGHI1234"` and `"ABCD"` with the modulus and exponent of the RSA public key
+from [Account Security](https://app.cryptolens.io/Security#license-signing-keys). The example
+above corresponds to the following value on the website
 
 ```
 <RSAKeyValue><Modulus>ABCDEFGHI1234</Modulus><Exponent>ABCD</Exponent></RSAKeyValue>
@@ -388,55 +387,93 @@ In this case the `web_api_response` string would be prepared and delivered one f
 thumb drive, and the application then reads this response from the device and stores it in
 the `web_api_response` string.
 
-## Devolens License Server ML-DSA pilot
+## RSA and ML-DSA-44
 
-Build with `-DCRYPTOLENS_ENABLE_ML_DSA=ON` and OpenSSL 3.5 or later. Include `<cryptolens/LicenseServerMlDsa.hpp>` and pass the response JSON, pinned public key PEM, product ID and license key to `cryptolens_io::latest::verify_local_ml_dsa_license`. On success it returns the signed license claims as JSON.
+If you already use the RSA examples above, you can keep your existing code. To use the same
+activation code with either RSA or ML-DSA-44, build the library with CMake, OpenSSL 3.5 or later
+and `-DCRYPTOLENS_ENABLE_ML_DSA=ON`. Link your application to the `cryptolens` target.
 
-Request the pilot format from the on-premises License Server with `LicenseFormat=MLDsaV1` on the form POST to `Activate` or `GetKey`. Apply the application's machine, lease and expiry rules to the authenticated claims. Existing RSA requests use the established SDK methods.
-
-## Hosted ML-DSA licenses
-
-With ML-DSA enabled, use `cryptolens_io::latest::activate_hosted_ml_dsa_license(error, request_handler, token, publisher_key_pem, product_id, license_key, machine_code)` and `get_hosted_ml_dsa_license(error, request_handler, token, publisher_key_pem, product_id, license_key)` from `<cryptolens/LicenseServerMlDsa.hpp>`.
-
-These methods send `LicenseFormat=MLDsaV1` to `https://api.cryptolens.io` and verify the response using your trusted publisher public key before returning claims. Use GetKey to retrieve license state without activating a device. Your application still applies its license policy to the verified claims.
-
-## Choose the signature algorithm in configuration
-
-The configured Activate and GetKey methods return verified claims. The configured client detects the signing algorithm from the public key by default. RSA uses PEM. To use ML-DSA-44, supply the trusted public key as a PEM string or a single line of standard Base64 containing its DER SubjectPublicKeyInfo, without the PEM header and footer. The existing ML-DSA verification helpers accept both key encodings.
-
-Replace the example strings with your trusted public key, access token, and license key. Set the machine code and product ID for your application. For on-premises licensing, set `options.server_url` (with curl or WinHTTP) to the local License Server address, such as `http://licenses.internal:8080`. Use the publisher key for hosted or relayed signatures and the server response key for locally signed licenses. Apply the application's machine, expiry and lease policy after verification.
-
-Build with `CRYPTOLENS_ENABLE_ML_DSA=ON`. `LicenseOptions` selects the online algorithm from the key. Use RSA PEM for RSA or a PEM or one-line key for ML-DSA-44. The file loader shown verifies an ML-DSA file against the expected product ID and license key. Use the existing RSA offline verification path for RSA files.
-
-Call the operation you need. Activate can assign a device, GetKey reads the license, and loading a file works offline.
+Copy the one-line **ML-DSA Publisher Public Key** from
+[Account Security](https://app.cryptolens.io/Security#license-signing-keys). You can also use
+a PEM public key for either algorithm. The SDK selects the algorithm from the key.
 
 ```cpp
 #include <cryptolens/LicenseServerMlDsa.hpp>
+#ifdef _WIN32
+#include <cryptolens/RequestHandler_WinHTTP.hpp>
+#else
 #include <cryptolens/RequestHandler_curl.hpp>
+#endif
 
 namespace cl = cryptolens_io::latest;
-const auto* public_key = "YOUR_ONE_LINE_ML_DSA_44_PUBLIC_KEY";
-const auto* token = "YOUR_ACTIVATE_AND_GET_KEY_ACCESS_TOKEN";
-const auto* key = "YOUR_LICENSE_KEY";
-constexpr int product_id = 1234;
 
-cl::LicenseOptions options;
-options.public_key = public_key;
-cl::basic_Error activate_error;
-cl::RequestHandler_curl activate_transport(activate_error);
-auto activated = cl::activate_configured(
-    activate_error, activate_transport, options, token, product_id, key, machine_code);
+int main()
+{
+    cl::LicenseOptions options;
+    options.public_key = "YOUR_PUBLIC_KEY";
 
-cl::basic_Error get_error;
-cl::RequestHandler_curl get_transport(get_error);
-auto current = cl::get_key_configured(
-    get_error, get_transport, options, token, product_id, key);
-auto loaded = cl::verify_ml_dsa_activation_file(
-    "license.skm", public_key, product_id, key);
+    const std::string token = "YOUR_ACCESS_TOKEN";
+    const int product_id = 1234;
+    const std::string key = "YOUR_LICENSE_KEY";
+    const std::string machine_code = "YOUR_MACHINE_CODE";
+
+    cl::basic_Error error;
+#ifdef _WIN32
+    cl::RequestHandler_WinHTTP transport(error);
+#else
+    cl::RequestHandler_curl transport(error);
+#endif
+
+    // Keep the signed response if you want to use the license offline.
+    std::string saved;
+    auto license = cl::activate_configured(
+        error, transport, options, token, product_id, key, machine_code, 0, &saved);
+
+    if (error || !license) {
+        return 1;
+    }
+
+    // Read the verified license fields from *license.
+    return 0;
+}
 ```
 
-### Verifying ML-DSA activation files
+Replace the example values with your own. Use a stable machine code for each device.
+The access token needs permission to activate the license and return its key.
+If an existing RSA token hides the key, the original RSA API still works as before.
+The configured methods return `ACCESS_DENIED` if a signed RSA response omits the key.
 
-Call `cryptolens_io::latest::verify_ml_dsa_activation_file` with the downloaded `.skm` path, the trusted publisher public key in SubjectPublicKeyInfo PEM, the expected product ID, and the expected license key. The file loader accepts files up to 8 MiB and returns the verified license claims.
+Activation checks the product ID, license key, expiry and machine registration.
+License keys ignore ASCII letter case. Machine codes are case-sensitive. If you previously
+used `IgnoreExpires`, set `options.check_expiry = false` to keep that behavior.
+For floating licenses, replace `0` with the lease interval in seconds.
 
-For a response signed by a local License Server, use `cryptolens_io::latest::verify_local_ml_dsa_license` with the trusted License Server response public key. If the server forwards a hosted response, verify it with the trusted publisher public key. Apply the application's expiry, machine, and lease rules to the authenticated claims.
+To inspect a license without activating it, call
+`cl::get_key_configured(error, transport, options, token, product_id, key)`.
+This can return an expired or blocked license.
+
+### Using a saved license
+
+Save the contents of `saved` to a file after a successful activation. When the application
+starts offline, read the file back into `saved` and use the same trusted key and machine code.
+
+```cpp
+cl::basic_Error offline_error;
+auto license = cl::load_configured_license(
+    offline_error, options, saved, product_id, key, machine_code);
+
+if (offline_error || !license) {
+    return 1;
+}
+```
+
+This verifies the signature and repeats the activation checks locally. The signed response
+can be up to 8 MiB. For floating licenses,
+pass the original interval after `machine_code`. Loading the file cannot extend the lease.
+Reconnect periodically to pick up changes such as a license being blocked.
+
+### Using a local License Server
+
+Set `options.server_url` to your server address, for example `https://licenses.internal`.
+Use the server's response public key for locally signed responses and the publisher public
+key for responses forwarded from Devolens.

@@ -1,6 +1,8 @@
 #include "LicenseServerMlDsa.hpp"
 
 #include <climits>
+#include <cstdint>
+#include <ctime>
 #include <fstream>
 #include <memory>
 #include <vector>
@@ -8,6 +10,8 @@
 #include <openssl/pem.h>
 
 #include "base64.hpp"
+#include "cryptolens_internals.hpp"
+#include "validators/CorrectKeyValidator.hpp"
 #include "imports/ArduinoJson7/ArduinoJson.hpp"
 
 namespace cryptolens_io {
@@ -56,13 +60,94 @@ SigningKey read_signing_key(std::string const& text, bool ml_dsa)
   return key;
 }
 
+optional<std::string> fail(basic_Error& error, int subsystem, int reason = 0)
+{
+  error.set(api::main(), subsystem, reason);
+  return nullopt;
+}
+
+bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
+                      std::string const& machine_code, bool floating, bool check_expiry)
+{
+  using namespace errors;
+  if (license["Block"].as<bool>()) {
+    error.set(api::main(), Subsystem::Main, Main::KEY_BLOCKED);
+    return false;
+  }
+
+  auto now = std::time(nullptr);
+  if (check_expiry && !license["Expires"].is<std::uint64_t>()) {
+    error.set(api::main(), Subsystem::Json);
+    return false;
+  }
+  if (check_expiry && (now == std::time_t(-1) ||
+      license["Expires"].as<std::uint64_t>() < static_cast<std::uint64_t>(now))) {
+    error.set(api::main(), Subsystem::Main, Main::KEY_EXPIRED);
+    return false;
+  }
+
+  // A restricted ML-DSA response can omit the limit. Only an explicit zero
+  // disables node locking. A floating seat must have its own valid lease.
+  auto limit = license["MaxNoOfMachines"];
+  if (!floating && limit.is<int>() && limit.as<int>() == 0) { return true; }
+
+  auto expected = floating ? "floating:" + machine_code : machine_code;
+  for (auto machine : license["ActivatedMachines"].as<ArduinoJson::JsonArrayConst>()) {
+    if (machine_code.empty() || !machine["Mid"].is<const char*>() ||
+        machine["Mid"].as<std::string>() != expected) {
+      continue;
+    }
+    if (!floating) { return true; }
+    auto lease = machine["FloatingExpires"];
+    if (now != std::time_t(-1) && lease.is<std::uint64_t>() &&
+        lease.as<std::uint64_t>() > static_cast<std::uint64_t>(now)) { return true; }
+  }
+
+  error.set(api::main(), Subsystem::Main, Main::MACHINE_CODE_NOT_ACTIVATED_OR_NO_KEY_ACTIVATION);
+  return false;
+}
+
 } // namespace
 
-static optional<std::string> verify_envelope(std::string const& response_json,
-    std::string const& public_key, bool ml_dsa)
+optional<LicenseSignatureAlgorithm> detail::select_algorithm(basic_Error& error,
+                                                             LicenseOptions const& options)
 {
+  auto const& text = options.public_key;
+  if (!text.empty() && text.size() <= INT_MAX) {
+    auto key = read_signing_key(text, true);
+    if (key) {
+      auto requested = options.signature_algorithm;
+      bool automatic = requested == LicenseSignatureAlgorithm::Auto;
+      if ((automatic || requested == LicenseSignatureAlgorithm::Rsa) &&
+          text.find("-----BEGIN ") != std::string::npos && EVP_PKEY_is_a(key.get(), "RSA") == 1) {
+        return LicenseSignatureAlgorithm::Rsa;
+      }
+      if ((automatic || requested == LicenseSignatureAlgorithm::MlDsa44) &&
+          EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) {
+        return LicenseSignatureAlgorithm::MlDsa44;
+      }
+    }
+  }
+  error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
+  return nullopt;
+}
+
+optional<std::string> detail::verify_configured_license(basic_Error& error,
+    std::string const& response_json, LicenseOptions const& options, int product_id,
+    std::string const& license_key, std::string const* machine_code, bool floating)
+{
+  using namespace errors;
+  if (error) { return nullopt; }
+  if (license_key.empty() || options.public_key.size() > INT_MAX) {
+    return fail(error, Subsystem::Main, Main::INCORRECT_INPUT_PARAMETER);
+  }
+
+  bool ml_dsa = options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44;
   ArduinoJson::JsonDocument response;
-  if (deserializeJson(response, response_json) || public_key.size() > INT_MAX) { return nullopt; }
+  if (response_json.size() > 8u * 1024 * 1024 || response_json.find('\0') != std::string::npos ||
+      deserializeJson(response, response_json)) {
+    return fail(error, Subsystem::Json);
+  }
 
   auto status = response["result"].as<ArduinoJson::JsonVariant>();
   auto encoded_payload = response[ml_dsa ? "signedPayload" : "licenseKey"].as<ArduinoJson::JsonVariant>();
@@ -73,27 +158,34 @@ static optional<std::string> verify_envelope(std::string const& response_json,
     if (encoded_payload.isNull()) { encoded_payload = response["LicenseKey"].as<ArduinoJson::JsonVariant>(); }
     if (encoded_signature.isNull()) { encoded_signature = response["Signature"].as<ArduinoJson::JsonVariant>(); }
   }
-  if (!status.is<int>() || status.as<int>() != 0 ||
-      !encoded_payload.is<const char*>() || !encoded_signature.is<const char*>()) {
-    return nullopt;
+  if (!status.is<int>() || status.as<int>() != 0) {
+    auto message = response["message"].as<const char*>();
+    if (!message) { message = response["Message"].as<const char*>(); }
+    return fail(error, Subsystem::Main, v20190401::internal::activate_parse_server_error_message(message));
+  }
+  if (!encoded_payload.is<const char*>() || !encoded_signature.is<const char*>()) {
+    return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
   }
 
   auto payload = v20190401::internal::b64_decode(encoded_payload.as<std::string>());
   auto signature = v20190401::internal::b64_decode(encoded_signature.as<std::string>());
-  if (!payload || payload->empty() || !signature || (ml_dsa && signature->size() != 2420)) { return nullopt; }
+  if (!payload || payload->empty() || !signature || signature->empty()) {
+    return fail(error, Subsystem::Base64);
+  }
 
-  auto key = read_signing_key(public_key, ml_dsa);
+  auto key = read_signing_key(options.public_key, ml_dsa);
   std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-  if (!key || !context || EVP_PKEY_is_a(key.get(), ml_dsa ? "ML-DSA-44" : "RSA") != 1
+  if (!key || !context || (ml_dsa && signature->size() != 2420) ||
+      EVP_PKEY_is_a(key.get(), ml_dsa ? "ML-DSA-44" : "RSA") != 1
       || EVP_DigestVerifyInit(context.get(), nullptr, ml_dsa ? nullptr : EVP_sha256(), nullptr, key.get()) != 1
       || EVP_DigestVerify(context.get(), signature->data(), signature->size(),
                           payload->data(), payload->size()) != 1) {
-    return nullopt;
+    return fail(error, Subsystem::SignatureVerifier);
   }
 
   ArduinoJson::JsonDocument signed_payload;
   if (deserializeJson(signed_payload, reinterpret_cast<const char*>(payload->data()), payload->size())) {
-    return nullopt;
+    return fail(error, Subsystem::Json);
   }
 
   if (ml_dsa) {
@@ -101,42 +193,47 @@ static optional<std::string> verify_envelope(std::string const& response_json,
     if (id.empty() || signed_payload["keyId"].as<std::string>() != id
         || signed_payload["format"].as<std::string>() != "MLDsaV1"
         || signed_payload["algorithm"].as<std::string>() != "ML-DSA-44") {
-      return nullopt;
+      return fail(error, Subsystem::SignatureVerifier);
     }
   }
 
-  std::string verified;
-  serializeJson(signed_payload, verified);
-  return verified;
-}
-
-optional<LicenseSignatureAlgorithm> detail::detect_signature_algorithm(std::string const& public_key)
-{
-  if (public_key.size() > INT_MAX) { return nullopt; }
-  auto key = read_signing_key(public_key, true);
-  if (!key) { return nullopt; }
-  if (EVP_PKEY_is_a(key.get(), "RSA") == 1 && public_key.find("-----BEGIN ") != std::string::npos) {
-    return LicenseSignatureAlgorithm::Rsa;
+  auto license = ml_dsa ? signed_payload["license"].as<ArduinoJson::JsonVariantConst>()
+                        : signed_payload.as<ArduinoJson::JsonVariantConst>();
+  if (!license["ProductId"].is<int>() || license["ProductId"].as<int>() != product_id) {
+    return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
   }
-  if (EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) { return LicenseSignatureAlgorithm::MlDsa44; }
-  return nullopt;
-}
-
-optional<std::string> detail::verify_configured_license(std::string const& response_json,
-    LicenseOptions const& options, int product_id, std::string const& license_key)
-{
-  bool ml_dsa = options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44;
-  auto verified = verify_envelope(response_json, options.public_key, ml_dsa);
-  if (!verified || license_key.empty()) { return nullopt; }
-  ArduinoJson::JsonDocument signed_payload;
-  if (deserializeJson(signed_payload, *verified)) { return nullopt; }
-  auto license = ml_dsa ? signed_payload["license"].as<ArduinoJson::JsonVariant>() : signed_payload.as<ArduinoJson::JsonVariant>();
-  if (!license["ProductId"].is<int>() || license["ProductId"].as<int>() != product_id ||
-      !license["Key"].is<const char*>() || license["Key"].as<std::string>() != license_key) {
+  // Verified requests require a signed key, even with restricted RSA access tokens.
+  if (license["Key"].isNull()) {
+    return fail(error, Subsystem::Main, Main::ACCESS_DENIED);
+  }
+  if (!license["Key"].is<const char*>() ||
+      !v20190401::internal::same_license_key(license["Key"].as<std::string>(), license_key)) {
+    return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
+  }
+  if (machine_code && !valid_activation(error, license, *machine_code, floating, options.check_expiry)) {
     return nullopt;
   }
+
   std::string claims;
   serializeJson(license, claims);
+  return claims;
+}
+
+optional<std::string> load_configured_license(basic_Error& error, LicenseOptions const& options,
+    std::string const& response_json, int product_id, std::string const& license_key,
+    std::string const& machine_code, int floating_time_interval)
+{
+  if (error) { return nullopt; }
+  if (floating_time_interval < 0) {
+    return fail(error, errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
+  }
+  auto algorithm = detail::select_algorithm(error, options);
+  if (!algorithm) { return nullopt; }
+  auto selected = options;
+  selected.signature_algorithm = *algorithm;
+  auto claims = detail::verify_configured_license(error, response_json, selected, product_id,
+                                                   license_key, &machine_code, floating_time_interval > 0);
+  if (error) { error.set_call(api::main(), errors::Call::BASIC_CRYPTOLENS_MAKE_LICENSE_KEY); }
   return claims;
 }
 
@@ -146,7 +243,8 @@ optional<std::string> verify_local_ml_dsa_license(std::string const& response_js
   LicenseOptions options;
   options.public_key = trusted_public_key_pem;
   options.signature_algorithm = LicenseSignatureAlgorithm::MlDsa44;
-  return detail::verify_configured_license(response_json, options, product_id, license_key);
+  basic_Error error;
+  return detail::verify_configured_license(error, response_json, options, product_id, license_key, nullptr, false);
 }
 
 optional<std::string> verify_ml_dsa_activation_file(

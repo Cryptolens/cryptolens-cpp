@@ -1,0 +1,203 @@
+#include <cryptolens/LicenseServerMlDsa.hpp>
+#include <openssl/evp.h>
+#include <openssl/x509.h>
+
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace cl = cryptolens_io::latest;
+
+namespace {
+
+void require(bool ok, const char* message)
+{
+  if (!ok) { throw std::runtime_error(message); }
+}
+
+std::string base64(const unsigned char* data, std::size_t length)
+{
+  std::vector<unsigned char> buffer(4 * ((length + 2) / 3) + 1);
+  int size = EVP_EncodeBlock(buffer.data(), data, static_cast<int>(length));
+  require(size > 0, "Base64 encoding failed");
+  return std::string(reinterpret_cast<const char*>(buffer.data()), size);
+}
+
+// Generate a disposable signer so the tests need neither live credentials nor a clock fixture.
+struct Signer {
+  bool ml;
+  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key;
+  std::string compact, pem, key_id;
+
+  explicit Signer(bool ml_dsa) : ml(ml_dsa), key(nullptr, EVP_PKEY_free)
+  {
+    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> generator(
+        EVP_PKEY_CTX_new_from_name(nullptr, ml ? "ML-DSA-44" : "RSA", nullptr), EVP_PKEY_CTX_free);
+    EVP_PKEY* generated = nullptr;
+    require(generator && EVP_PKEY_keygen_init(generator.get()) == 1 &&
+            EVP_PKEY_generate(generator.get(), &generated) == 1, "Key generation failed");
+    key.reset(generated);
+
+    int size = i2d_PUBKEY(key.get(), nullptr);
+    require(size > 0, "Missing public key");
+    std::vector<unsigned char> der(size);
+    auto out = der.data();
+    require(i2d_PUBKEY(key.get(), &out) == size, "Public key encoding failed");
+    compact = base64(der.data(), der.size());
+    pem = "-----BEGIN PUBLIC KEY-----\n";
+    for (std::size_t i = 0; i < compact.size(); i += 64) { pem += compact.substr(i, 64) + "\n"; }
+    pem += "-----END PUBLIC KEY-----\n";
+
+    unsigned char digest[32];
+    unsigned int length = 0;
+    require(EVP_Digest(der.data(), der.size(), digest, &length, EVP_sha256(), nullptr) == 1 &&
+            length == sizeof(digest), "Digest failed");
+    for (auto byte : digest) {
+      key_id += "0123456789abcdef"[byte >> 4];
+      key_id += "0123456789abcdef"[byte & 15];
+    }
+  }
+
+  std::string sign(std::string const& license, bool corrupt = false) const
+  {
+    std::string payload = ml ? "{\"format\":\"MLDsaV1\",\"algorithm\":\"ML-DSA-44\",\"keyId\":\""
+        + key_id + "\",\"license\":" + license + "}" : license;
+    auto bytes = reinterpret_cast<const unsigned char*>(payload.data());
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    require(ctx && EVP_DigestSignInit(ctx.get(), nullptr, ml ? nullptr : EVP_sha256(),
+                                     nullptr, key.get()) == 1, "Signing initialization failed");
+    std::size_t length = 0;
+    require(EVP_DigestSign(ctx.get(), nullptr, &length, bytes, payload.size()) == 1 && length > 0,
+            "Missing signature length");
+    std::vector<unsigned char> signature(length);
+    require(EVP_DigestSign(ctx.get(), signature.data(), &length, bytes, payload.size()) == 1,
+            "Signing failed");
+    if (corrupt) { signature[0] ^= 1; }
+    std::string field = ml ? "signedPayload" : "licenseKey";
+    return "{\"result\":0,\"" + field + "\":\"" + base64(bytes, payload.size()) +
+        "\",\"signature\":\"" + base64(signature.data(), length) + "\"}";
+  }
+};
+
+struct Transport {
+  std::string response;
+  int calls = 0;
+  struct Request {
+    Transport& parent;
+    Request& add_argument(cl::basic_Error&, const char*, const char*) { return *this; }
+    std::string make(cl::basic_Error&) { ++parent.calls; return parent.response; }
+  };
+  Request post_request(cl::basic_Error&, const char*, const char*) { return Request{*this}; }
+};
+
+void exercise(bool ml)
+{
+  Signer signer(ml);
+  cl::LicenseOptions options;
+  options.public_key = ml ? signer.compact : signer.pem;
+  cl::basic_Error error;
+  cl::api::main api;
+  Transport handler;
+  std::string saved;
+  auto activate = [&](int interval) -> cl::optional<std::string> {
+    error.reset(api);
+    return cl::activate_configured(error, handler, options, "token", 42, "aBc", "Device", interval, &saved);
+  };
+  auto get = [&]() -> cl::optional<std::string> {
+    error.reset(api);
+    return cl::get_key_configured(error, handler, options, "token", 42, "aBc", &saved);
+  };
+  auto load = [&](std::string const& data, std::string const& machine) -> cl::optional<std::string> {
+    error.reset(api);
+    return cl::load_configured_license(error, options, data, 42, "ABC", machine);
+  };
+
+  const std::string identity = R"({"ProductId":42,"Key":"AbC",)";
+  const std::string locked = R"("MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":"Device"}]})";
+  const std::string valid = identity + R"("Expires":4102444800,)" + locked;
+  handler.response = signer.sign(valid);
+  auto claims = activate(0);
+  require(claims && !error && claims->find("AbC") != std::string::npos, "Case-insensitive activation");
+  require(saved == handler.response && load(saved, "Device") && !error, "Activation round trip");
+  require(!load(saved, "device") && error, "Machine codes must remain case-sensitive");
+  require(get() && !error && saved == handler.response, "GetKey round trip");
+  if (ml) {
+    options.public_key = signer.pem;
+    require(activate(0) && !error, "ML-DSA PEM");
+    auto original_id = signer.key_id;
+    signer.key_id[0] = signer.key_id[0] == '0' ? '1' : '0';
+    handler.response = signer.sign(valid);
+    require(!activate(0) && error, "Mismatched signed key ID");
+    signer.key_id = original_id;
+  }
+
+  handler.response = signer.sign(identity + R"("Expires":1,)" + locked);
+  require(!activate(0) && error && saved.empty() &&
+          error.get_reason(api) == cl::errors::Main::KEY_EXPIRED, "Expired activation");
+  require(get() && !error && !load(saved, "Device") && error, "Inspecting an expired license");
+  if (ml) {
+    error.reset(api);
+    require(!cl::activate_hosted_ml_dsa_license(error, handler, "token", signer.compact,
+                                                42, "abc", "Device") && error, "Hosted expiry");
+  }
+  options.check_expiry = false;
+  require(activate(0) && !error && load(saved, "Device"), "Explicit expiry opt-out");
+  require(!load(saved, "Other") && error, "Ignoring expiry still checks the machine");
+  options.check_expiry = true;
+
+  handler.response = signer.sign(identity + locked);
+  require(!activate(0) && error, "Missing expiry");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"Block":true,)" + locked);
+  require(!activate(0) && error && get() && !error, "Blocked license inspection");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[{"Mid":"Device"}]})");
+  require(activate(0) && !error, "Restricted machine limit");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":"Other"}]})");
+  require(!activate(0) && error, "Wrong machine");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0})");
+  require(activate(0) && !error, "Unlimited devices");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[null,{"Mid":"floating:Device","FloatingExpires":4102444800}]})");
+  require(activate(120) && !error, "Floating activation");
+  require(cl::load_configured_license(error, options, saved, 42, "aBc", "Device", 120) && !error,
+          "Floating license round trip");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[{"Mid":"floating:Device","FloatingExpires":1}]})");
+  require(!activate(120) && error, "Expired floating lease");
+
+  handler.response = signer.sign(R"({"ProductId":43,"Key":"AbC"})");
+  require(!get() && error, "Wrong product");
+  handler.response = signer.sign(R"({"ProductId":42,"Key":"Other"})");
+  require(!get() && error, "Wrong key");
+  handler.response = signer.sign(R"({"ProductId":42,"Key":null})");
+  require(!get() && error && error.get_reason(api) == cl::errors::Main::ACCESS_DENIED, "Hidden key");
+  handler.response = signer.sign(valid, true);
+  require(!activate(0) && error && !load(handler.response, "Device") && error, "Invalid signature");
+  handler.response = R"({"result":1,"message":"Access denied."})";
+  require(!get() && error && error.get_reason(api) == cl::errors::Main::ACCESS_DENIED, "Server error");
+  handler.response = "invalid";
+  require(!get() && error && saved.empty(), "Invalid JSON");
+
+  handler.response = signer.sign(identity + "\"Notes\":\"" + std::string(70000, 'x') +
+                                 R"(","Expires":4102444800,)" + locked);
+  require(activate(0) && load(saved, "Device") && !error, "Large signed license");
+  int before = handler.calls;
+  options.signature_algorithm = ml ? cl::LicenseSignatureAlgorithm::Rsa : cl::LicenseSignatureAlgorithm::MlDsa44;
+  require(!activate(0) && error && handler.calls == before, "Mismatched algorithm must stop before activation");
+  options.signature_algorithm = cl::LicenseSignatureAlgorithm::Auto;
+  options.public_key = "invalid";
+  require(!activate(0) && error && handler.calls == before, "Invalid key must stop before activation");
+}
+
+} // namespace
+
+int main()
+{
+  try {
+    exercise(false);
+    exercise(true);
+    return 0;
+  } catch (std::exception const& error) {
+    std::cerr << error.what() << std::endl;
+    return 1;
+  }
+}

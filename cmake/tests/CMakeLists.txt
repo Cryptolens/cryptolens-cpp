@@ -9,3 +9,9 @@ add_test (
   NAME cryptolens_response_parser_tests
   COMMAND cryptolens_response_parser_tests
 )
+
+if (CRYPTOLENS_ENABLE_ML_DSA)
+  add_executable(cryptolens_signed_license_tests SignedLicense_tests.cpp)
+  target_link_libraries(cryptolens_signed_license_tests PRIVATE cryptolens OpenSSL::Crypto)
+  add_test(NAME cryptolens_signed_license_tests COMMAND cryptolens_signed_license_tests)
+endif()

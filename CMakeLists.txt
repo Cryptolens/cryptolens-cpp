@@ -40,12 +40,13 @@ else()
     add_definitions (-DUNICODE -D_UNICODE)
 
     # Windows specific source files
-    list (APPEND SRC "src/RequestHandler_WinHTTP.cpp" "src/SignatureVerifier_CryptoAPI.cpp")
+    list (APPEND SRC "src/RequestHandler_WinHTTP.cpp" "src/SignatureVerifier_CryptoAPI.cpp"
+         "third_party/curl/isunreserved.cpp")
     list (APPEND LIBS "winhttp")
 
     set (CRYPTOLENS_BUILD_MACHINE_CODE_COM OFF CACHE BOOL "build with MachineCodeComputer_COM?")
     if (CRYPTOLENS_BUILD_MACHINE_CODE_COM)
-        list (APPEND SRC "src/MachineCodeComputer_COM.cpp" "third_party/curl/isunreserved.cpp")
+        list (APPEND SRC "src/MachineCodeComputer_COM.cpp")
         list (APPEND LIBS "Iphlpapi")
     endif()
 endif()
@@ -58,7 +59,7 @@ target_include_directories (cryptolens PRIVATE "${cryptolens_SOURCE_DIR}/include
 target_include_directories (cryptolens PRIVATE "${cryptolens_SOURCE_DIR}/third_party/ArduinoJson7")
 target_include_directories (cryptolens PUBLIC "${cryptolens_SOURCE_DIR}/include")
 
-option(CRYPTOLENS_ENABLE_ML_DSA "Enable License Server ML-DSA verification" OFF)
+option(CRYPTOLENS_ENABLE_ML_DSA "Enable RSA and ML-DSA-44 verification with LicenseOptions" OFF)
 if(CRYPTOLENS_ENABLE_ML_DSA)
   find_package(OpenSSL 3.5 REQUIRED)
   target_sources(cryptolens PRIVATE src/LicenseServerMlDsa.cpp)
