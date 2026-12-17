@@ -1,4 +1,5 @@
 #include "LicenseKeyChecker.hpp"
+#include "cryptolens_internals.hpp"
 
 namespace cryptolens_io {
 
@@ -187,7 +188,7 @@ LicenseKeyChecker::is_not_blocked()
 LicenseKeyChecker&
 LicenseKeyChecker::is_on_right_machine(std::string const& machine_code)
 {
-  if (key_->get_activated_machines()) {
+  if (internal::valid_machine_code(machine_code) && key_->get_activated_machines()) {
     for (auto const& m : *(key_->get_activated_machines())) {
       if (m.get_mid() == machine_code && m.is_active()) {
         return *this;

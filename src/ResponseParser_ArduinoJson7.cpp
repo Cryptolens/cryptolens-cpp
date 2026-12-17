@@ -119,16 +119,18 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
     for (auto machine : j["ActivatedMachines"].as<JsonArrayConst>()) {
       // Restricted floating responses can contain a null placeholder.
       if (machine.isNull()) { continue; }
-      if (!machine["Mid"].is<const char*>() || !machine["Time"].is<unsigned long>()) {
+      auto mid = machine["Mid"];
+      if ((!mid.isNull() && !mid.is<const char*>()) || !machine["Time"].is<std::uint64_t>()) {
         e.set(api::main(), errors::Subsystem::Json);
         return nullopt;
       }
       auto lease = machine["FloatingExpires"];
       std::uint64_t floating_expires = lease.is<std::uint64_t>() ? lease.as<std::uint64_t>() : 0;
 
-      // A missing IP address must not discard the signed machine list.
-      v.emplace_back(machine["Mid"].as<std::string>(), machine["IP"] | "",
-                     machine["Time"].as<unsigned long>(), nullopt, floating_expires);
+      // Preserve older records with a timestamp and no device ID as nonmatching
+      // registrations. Dropping them could make a restricted RSA license look unlimited.
+      v.emplace_back(mid.isNull() ? std::string() : mid.as<std::string>(), machine["IP"] | "",
+                     machine["Time"].as<std::uint64_t>(), nullopt, floating_expires);
     }
     activated_machines = std::move(v);
   }

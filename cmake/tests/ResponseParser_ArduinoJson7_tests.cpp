@@ -73,6 +73,9 @@ void check_machine_registration()
   const std::string seat = R"([null,{"Mid":"floating:Device","Time":10,"FloatingExpires":4102444800}])";
   const std::string expired = R"([{"Mid":"floating:Device","Time":10,"FloatingExpires":1}])";
   const std::string missing = R"([{"Mid":"floating:Device","Time":10}])";
+  const std::string historical = R"([{"Mid":null,"Time":10},{"Mid":"Device","Time":20}])";
+  expect(accepts(historical, "Device", false), "A missing historical ID cannot hide a valid registration.");
+  expect(!accepts(R"([{"Mid":null,"Time":10}])", "Other", false), "A missing ID cannot authorize a device.");
   expect(accepts(registered, "Device", false), "A hidden limit can still have a matching device.");
   expect(!accepts(registered, "Other", false), "Zero must not override a signed registration.");
   expect(accepts(seat, "Device", true), "Keep a floating seat after a null entry.");
@@ -98,6 +101,10 @@ void check_machine_registration()
         license_json("\"F5\":true,\"ActivatedMachines\":" + devices + ","));
     return license && !error && license->check().is_on_right_machine("floating:Device");
   };
+  error.reset();
+  auto old = parser.make_license_key_information_unsafe(error,
+      license_json(R"("F5":true,"ActivatedMachines":[{"Mid":null,"Time":10}],)"));
+  expect(old && !error && !old->check().is_on_right_machine(""), "A missing ID cannot match an empty code.");
   expect(check_saved(seat), "Allow an active saved lease.");
   expect(!check_saved(expired), "Reject an expired saved lease.");
   expect(!check_saved(missing), "Reject a missing saved lease expiry.");

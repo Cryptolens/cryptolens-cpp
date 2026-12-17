@@ -47,6 +47,9 @@ using SigningKey = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 
 SigningKey read_signing_key(std::string const& text, bool ml_dsa)
 {
+  if (text.empty() || text.size() > INT_MAX || text.find('\0') != std::string::npos) {
+    return SigningKey(nullptr, EVP_PKEY_free);
+  }
   if (!ml_dsa || text.find("-----BEGIN ") != std::string::npos) {
     std::unique_ptr<BIO, decltype(&BIO_free)> bio(
         BIO_new_mem_buf(text.data(), static_cast<int>(text.size())), BIO_free);
@@ -110,6 +113,12 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
   for (auto machine : machines.as<ArduinoJson::JsonArrayConst>()) {
     // A restricted response may have a null entry before the floating seat.
     if (machine.isNull()) { continue; }
+    // Older registrations can have a timestamp but no device ID. They never
+    // match a device and still count as registrations for a restricted token.
+    if (machine["Mid"].isNull() && machine["Time"].is<std::uint64_t>()) {
+      if (!trust_limit) { unlimited = false; }
+      continue;
+    }
     if (!machine["Mid"].is<const char*>()) {
       error.set(api::main(), Subsystem::Json);
       return false;
@@ -140,19 +149,17 @@ optional<LicenseSignatureAlgorithm> detail::select_algorithm(basic_Error& error,
                                                              LicenseOptions const& options)
 {
   auto const& text = options.public_key;
-  if (!text.empty() && text.size() <= INT_MAX && text.find('\0') == std::string::npos) {
-    auto key = read_signing_key(text, true);
-    if (key) {
-      auto requested = options.signature_algorithm;
-      bool automatic = requested == LicenseSignatureAlgorithm::Auto;
-      if ((automatic || requested == LicenseSignatureAlgorithm::Rsa) &&
-          text.find("-----BEGIN ") != std::string::npos && EVP_PKEY_is_a(key.get(), "RSA") == 1) {
-        return LicenseSignatureAlgorithm::Rsa;
-      }
-      if ((automatic || requested == LicenseSignatureAlgorithm::MlDsa44) &&
-          EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) {
-        return LicenseSignatureAlgorithm::MlDsa44;
-      }
+  auto key = read_signing_key(text, true);
+  if (key) {
+    auto requested = options.signature_algorithm;
+    bool automatic = requested == LicenseSignatureAlgorithm::Auto;
+    if ((automatic || requested == LicenseSignatureAlgorithm::Rsa) &&
+        text.find("-----BEGIN ") != std::string::npos && EVP_PKEY_is_a(key.get(), "RSA") == 1) {
+      return LicenseSignatureAlgorithm::Rsa;
+    }
+    if ((automatic || requested == LicenseSignatureAlgorithm::MlDsa44) &&
+        EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) {
+      return LicenseSignatureAlgorithm::MlDsa44;
     }
   }
   error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);

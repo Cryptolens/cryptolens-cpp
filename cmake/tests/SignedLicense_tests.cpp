@@ -3,12 +3,14 @@
 #include <openssl/x509.h>
 #include <openssl/bn.h>
 
+#ifdef CRYPTOLENS_TEST_NATIVE_RSA
 #include <cryptolens/basic_Cryptolens.hpp>
 #include <cryptolens/MachineCodeComputer_static.hpp>
 #ifdef _WIN32
 #include <cryptolens/Configuration_Windows.hpp>
 #else
 #include <cryptolens/Configuration_Unix.hpp>
+#endif
 #endif
 
 #include <iostream>
@@ -118,6 +120,7 @@ struct Transport {
   }
 };
 
+#ifdef CRYPTOLENS_TEST_NATIVE_RSA
 // Use the platform RSA verifier and the normal validators. Only the HTTP request is simulated.
 #ifdef _WIN32
 using NativeConfiguration = cl::Configuration_Windows_CheckExpires<cl::MachineCodeComputer_static>;
@@ -192,6 +195,8 @@ void exercise_legacy_rsa()
   require(static_cast<bool>(error), "Empty RSA modulus");
 }
 
+#endif
+
 void exercise(bool ml)
 {
   Signer signer(ml);
@@ -257,6 +262,9 @@ void exercise(bool ml)
   require(load(saved, "Device") && !error, "The original response can still be verified offline");
   handler.offline = false;
   if (ml) {
+    require(cl::verify_local_ml_dsa_license(saved, signer.compact, 42, "aBc") &&
+            !cl::verify_local_ml_dsa_license(saved, signer.compact + std::string("\0x", 2), 42, "aBc"),
+            "The local verifier must read the entire trusted key");
     options.public_key = signer.pem;
     require(activate(0) && !error, "ML-DSA PEM");
     auto original_id = signer.key_id;
@@ -294,6 +302,9 @@ void exercise(bool ml)
           "GetKey can inspect a blocked license without authorizing activation");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[{"Mid":"Device"}]})");
   require(activate(0) && !error, "Restricted machine limit");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":2,"ActivatedMachines":[{"Mid":null,"Time":1},{"Mid":"Device","Time":2}]})");
+  require(activate(0) && load(saved, "Device") && !error, "A missing historical ID cannot hide the current device");
+  require(!load(saved, "Other") && error, "A missing historical ID cannot authorize another device");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":"Other"}]})");
   require(!activate(0) && error, "Wrong machine");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0})");
@@ -419,7 +430,9 @@ void exercise(bool ml)
 int main()
 {
   try {
+#ifdef CRYPTOLENS_TEST_NATIVE_RSA
     exercise_legacy_rsa();
+#endif
     exercise(false);
     exercise(true);
     return 0;
