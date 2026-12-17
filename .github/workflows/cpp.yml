@@ -1,0 +1,55 @@
+name: C++ SDK
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} (ML-DSA ${{ matrix.ml_dsa }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-2025]
+        ml_dsa: ['OFF', 'ON']
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev
+
+      - name: Locate OpenSSL on Windows
+        if: runner.os == 'Windows' && matrix.ml_dsa == 'ON'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:ProgramFiles 'OpenSSL-Win64'
+          if (!(Test-Path "$root/include/openssl/evp.h")) {
+            vcpkg install openssl:x64-windows
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
+          }
+          "OPENSSL_ROOT_DIR=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$root/bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DCRYPTOLENS_BUILD_TESTS=ON
+          -DCRYPTOLENS_ENABLE_ML_DSA=${{ matrix.ml_dsa }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
