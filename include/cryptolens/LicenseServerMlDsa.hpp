@@ -25,17 +25,29 @@ optional<std::string> verify_ml_dsa_activation_file(
 
 enum class LicenseSignatureAlgorithm { Rsa, MlDsa44, Auto };
 
+namespace detail {
+inline const char* hosted_server_url() { return "https://api.cryptolens.io"; }
+
+inline std::string server_base(std::string url)
+{
+  while (!url.empty() && url.back() == '/') { url.pop_back(); }
+  return url;
+}
+} // namespace detail
+
 struct LicenseOptions {
   std::string public_key;
   LicenseSignatureAlgorithm signature_algorithm = LicenseSignatureAlgorithm::Auto;
-  std::string server_url = "https://api.cryptolens.io";
+  // Keep the same server URL and assignment policy when verifying saved responses.
+  std::string server_url = detail::hosted_server_url();
   // Equivalent to the existing CheckExpires / IgnoreExpires configurations.
   bool check_expiry = true;
   // For applications that always require a device registration, even when
   // a restricted RSA token reports a zero limit and no registrations.
   bool require_machine_match = false;
-  // Only for RSA tokens known to expose MaxNoOfMachines. A hidden limit also
-  // reads as zero. Never ignore a floating seat or require_machine_match.
+  // Only for publisher responses that expose the actual MaxNoOfMachines.
+  // Custom servers require a match by default. Opt in only for a forwarding
+  // proxy, never for locally managed seats. require_machine_match takes priority.
   bool trust_zero_machine_limit = false;
 };
 
@@ -67,7 +79,7 @@ optional<std::string> request_configured_license(
   auto algorithm = select_algorithm(error, options);
   if (!algorithm) { return nullopt; }
 
-  auto base = options.server_url;
+  auto base = server_base(options.server_url);
   auto scheme_length = base.compare(0, 8, "https://") == 0 ? 8u :
       base.compare(0, 7, "http://") == 0 ? 7u : 0u;
   if (!scheme_length || base.size() <= scheme_length || base[scheme_length] == '/' ||
@@ -76,7 +88,6 @@ optional<std::string> request_configured_license(
     error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
   }
-  while (base.back() == '/') { base.pop_back(); }
 
   auto endpoint = machine_code ? "/api/key/Activate" : "/api/key/GetKey";
   auto request = request_handler.post_request(error, base.c_str(), endpoint);

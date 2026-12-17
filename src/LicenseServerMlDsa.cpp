@@ -97,12 +97,14 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
     return false;
   }
 
-  // Disabling node locking leaves existing registrations in the response.
-  // ML-DSA omits a hidden limit. RSA can report it as zero.
+  // Local named assignments still require a match when capacity is unlimited.
+  // Hosted ML-DSA omits a hidden limit. Restricted RSA can represent it as zero.
+  const bool hosted = detail::server_base(options.server_url) == detail::hosted_server_url();
+  const bool trust_limit = options.trust_zero_machine_limit ||
+      (hosted && options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44);
   auto limit = license["MaxNoOfMachines"];
-  bool unlimited = !options.require_machine_match && limit.is<int>() && limit.as<int>() == 0;
-  bool trust_limit = options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44 ||
-                     options.trust_zero_machine_limit;
+  bool unlimited = !options.require_machine_match && (hosted || options.trust_zero_machine_limit) &&
+                   limit.is<int>() && limit.as<int>() == 0;
   auto expected = floating ? "floating:" + machine_code : machine_code;
 
   for (auto machine : machines.as<ArduinoJson::JsonArrayConst>()) {
@@ -115,7 +117,9 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
 
     auto mid = machine["Mid"].as<std::string>();
     bool seat = v20190401::internal::is_floating_machine(mid);
-    if (!trust_limit || seat) { unlimited = false; }
+    // A previous floating seat can outlive a change to unlimited devices.
+    // Only a floating request or a direct seat match depends on its lease.
+    if (!trust_limit || (seat && (floating || mid == expected))) { unlimited = false; }
     if (mid != expected) { continue; }
     if (!seat) { return true; }
 

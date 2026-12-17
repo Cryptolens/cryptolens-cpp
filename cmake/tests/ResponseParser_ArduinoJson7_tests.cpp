@@ -77,6 +77,7 @@ void check_machine_registration()
   expect(!accepts(registered, "Other", false), "Zero must not override a signed registration.");
   expect(accepts(seat, "Device", true), "Keep a floating seat after a null entry.");
   expect(!accepts(seat, "Other", true), "Keep the floating seat bound to its machine.");
+  expect(!accepts(seat, "Other", false), "A hidden limit cannot ignore a seat.");
   expect(accepts("[]", "Other", true), "An unlimited license needs no floating seat.");
   expect(!accepts("[{}]", "Other", false), "Invalid entries must not look like unlimited access.");
   expect(!accepts(expired, "Device", true), "Reject expired leases.");
@@ -85,6 +86,9 @@ void check_machine_registration()
   trust_limit = true;
   expect(accepts(registered, "Other", false), "A confirmed unlimited license can retain old registrations.");
   expect(accepts(registered, "Other", true), "Old registrations do not require a new lease.");
+  expect(accepts(seat, "Other", false), "Old seats cannot block ordinary activation on an unlimited license.");
+  expect(accepts(expired, "Other", false), "Expired historical seats cannot block ordinary activation.");
+  expect(!accepts(expired, "floating:Device", false), "A direct seat match must still check expiry.");
   expect(!accepts(expired, "Device", true), "A trusted zero cannot extend an expired lease.");
   expect(!accepts(seat, "Other", true), "A trusted zero cannot transfer a floating seat.");
 

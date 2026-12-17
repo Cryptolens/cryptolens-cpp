@@ -121,9 +121,9 @@ void exercise(bool ml)
     error.reset(api);
     return cl::get_key_configured(error, handler, options, "token", 42, "aBc", &saved);
   };
-  auto load = [&](std::string const& data, std::string const& machine) -> cl::optional<std::string> {
+  auto load = [&](std::string const& data, std::string const& machine, int interval = 0) -> cl::optional<std::string> {
     error.reset(api);
-    return cl::load_configured_license(error, options, data, 42, "ABC", machine);
+    return cl::load_configured_license(error, options, data, 42, "ABC", machine, interval);
   };
 
   const std::string key_fields = R"({"ProductId":42,"Key":"AbC",)";
@@ -209,6 +209,24 @@ void exercise(bool ml)
           "A registration is required when the application explicitly requests one");
   options.require_machine_match = false;
 
+  // A locally managed license can have unlimited capacity but require an assignment.
+  const auto hosted_url = options.server_url;
+  options.server_url = "https://licenses.internal/";
+  require(!activate(0) && error && !load(handler.response, "Device") && error,
+          "A local license with no assignments cannot authorize a device");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Device"}]})");
+  require(activate(0) && load(saved, "Device") && !error, "Local named assignment");
+  require(!load(saved, "Other") && error, "A local assignment cannot be moved offline");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Other"}]})");
+  require(!activate(0) && error, "A different local assignment cannot authorize activation");
+  options.trust_zero_machine_limit = true;
+  require(activate(0) && load(saved, "Device") && !error, "Explicitly trusted publisher response through a proxy");
+  options.require_machine_match = true;
+  require(!activate(0) && error && !load(saved, "Device") && error, "Named assignments take priority");
+  options.trust_zero_machine_limit = false;
+  options.require_machine_match = false;
+  options.server_url = hosted_url + "/";
+
   // A restricted RSA token can hide the real limit by returning zero.
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Device"}]})");
   require(activate(0) && !error && load(saved, "Device"), "Zero limit with a matching registration");
@@ -232,12 +250,27 @@ void exercise(bool ml)
   handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[]})");
   require(!activate(120) && error, "An omitted limit is not an unlimited license");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[null,{"Mid":"floating:Device","FloatingExpires":1}]})");
-  require(!activate(120) && error && !load(handler.response, "Other") && error,
-          "A zero limit must not override an expired seat");
+  require(!activate(120) && error && !load(handler.response, "Other", 120) && error,
+          "A zero limit must not override an expired seat for floating requests");
+  require(!load(handler.response, "floating:Device") && error, "A direct seat match must still check expiry");
+  require(load(handler.response, "Other") && !error,
+          "An old lease expiring cannot disable ordinary use of a confirmed unlimited license");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[null,{"Mid":"floating:Device","FloatingExpires":4102444800}]})");
-  require(activate(120) && !error, "A matching floating seat with a hidden limit");
+  require(activate(0) && load(saved, "Other") && !error, "Ordinary use can ignore a previous floating seat");
+  require(activate(120) && !error, "A matching floating seat with a zero limit");
   require(!cl::load_configured_license(error, options, saved, 42, "aBc", "Other", 120) && error,
-          "A floating seat with a hidden limit remains bound to the machine");
+          "A floating seat with a zero limit remains bound to the machine");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"floating:Other","FloatingExpires":4102444800}]})");
+  require(activate(0) && load(saved, "Device") && !error, "An unrelated seat cannot block ordinary activation");
+  require(!activate(120) && error && !load(saved, "Device", 120) && error, "Floating use still needs its own seat");
+  options.trust_zero_machine_limit = false;
+  if (!ml) {
+    require(!activate(0) && error && !load(saved, "Device") && error, "A hidden RSA limit cannot ignore a seat");
+  }
+  options.server_url = "https://licenses.internal";
+  require(!activate(0) && error && !load(handler.response, "Device") && error, "Local seats remain mandatory");
+  require(load(handler.response, "Other", 120) && !error, "A local floating lease still works on its device");
+  options.server_url = hosted_url;
   handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[null,{"Mid":"floating:Device","FloatingExpires":4102444800}]})");
   require(activate(120) && !error, "Floating activation");
   require(cl::load_configured_license(error, options, saved, 42, "aBc", "Device", 120) && !error,

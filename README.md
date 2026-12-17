@@ -164,14 +164,14 @@ will be empty, and dereferencing it will result in undefined behaviour.
 If no error occurs we can inspect the `LicenseKey` object for information as follows
 
 ```cpp
-if (license_key->check()->has_expired(1234567)) {
+if (license_key->check().has_expired(1234567)) {
   // Above, the value 1234567 represents the current time as a unix timestamp in seconds
 
   std::cout << "Your subscription has expired." << std::endl;
   return 1;
 }
 
-if (license_key->check()->has_feature(1)) { std::cout << "Welcome! Pro version enabled!" << std::endl; }
+if (license_key->check().has_feature(1)) { std::cout << "Welcome! Pro version enabled!" << std::endl; }
 else                                      { std::cout << "Welcome!" << std::endl; }
 ```
 
@@ -466,7 +466,9 @@ RSA can report a hidden limit as zero. By default, the SDK still enforces any si
 registrations in that case. If you know that your RSA tokens always expose the actual
 machine limit, set `options.trust_zero_machine_limit = true` for activation and offline
 loading. With the original RSA API, set `cryptolens_handle.trust_zero_machine_limit = true`
-before activation. A signed floating seat still requires a matching device and a valid lease.
+before activation. For a confirmed unlimited license, an old floating seat does not
+block ordinary activation or offline loading on another device. A floating request
+still requires a matching, unexpired lease whenever the response contains seats.
 
 For applications that always require a matching registration, including local named
 assignments, set `options.require_machine_match = true`. This takes precedence over
@@ -502,6 +504,22 @@ Reconnect periodically to pick up changes such as a license being blocked.
 
 ### Using a local License Server
 
-Set `options.server_url` to your server address, for example `https://licenses.internal`.
-Use the server's response public key for locally signed responses and the publisher public
-key for responses forwarded from Devolens.
+For locally managed assignments, use the License Server's response public key.
+Keep these settings for both activation and offline loading.
+
+```cpp
+cl::LicenseOptions options;
+options.server_url = "https://licenses.internal";
+options.public_key = "YOUR_LICENSE_SERVER_RESPONSE_PUBLIC_KEY";
+options.require_machine_match = true;
+```
+
+With a custom server URL, the SDK requires a matching assignment by default, even
+when the machine limit is zero. For named assignments, zero means unlimited capacity.
+Each device still needs its own assignment.
+
+If the server only forwards publisher-signed responses from Devolens, use the
+publisher public key. To allow unlimited licenses through that proxy, set
+`options.trust_zero_machine_limit = true` only if the token exposes the actual limit
+and leave `options.require_machine_match` false. Never enable this exception for
+locally managed seats.
