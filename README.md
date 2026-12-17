@@ -10,14 +10,94 @@ If you are already familiar with the .NET version of the library, we have summar
 
 ## Table of contents
 
+- [RSA and ML-DSA-44](#rsa-and-ml-dsa-44)
 - [Example projects](#example-projects)
   - [CMake](#cmake) (for Linux)
   - [Visual Studio](#visual-studio) (for Windows)
-- [RSA and ML-DSA-44](#rsa-and-ml-dsa-44)
 - [Library overview](#library-overview)
 - [Error handling](#error-handling)
 - [Offline activation](#offline-activation)
 - [HTTPS requests outside the library](#https-requests-outside-the-library)
+- [License Server and custom requests](#license-server-and-custom-requests)
+
+## RSA and ML-DSA-44
+
+Use the same handle, activation methods and `LicenseKey` for both algorithms. Build with
+CMake, OpenSSL 3.5 or later and `-DCRYPTOLENS_ENABLE_ML_DSA=ON`, then link your application
+to the `cryptolens` target. Rebuild the library and application together.
+
+Copy the RSA public key (the full `<RSAKeyValue>...</RSAKeyValue>` string) or the one-line
+ML-DSA publisher public key from [Account Security](https://app.cryptolens.io/Security#license-signing-keys).
+Both algorithms also accept a PEM public key. To switch algorithms, replace the trusted
+public key passed to `set_public_key`. Keep it in your application, separate from the license file.
+
+```cpp
+#include <cryptolens/core.hpp>
+#include <cryptolens/MachineCodeComputer_static.hpp>
+#ifdef _WIN32
+#include <cryptolens/Configuration_Windows.hpp>
+#else
+#include <cryptolens/Configuration_Unix.hpp>
+#endif
+
+namespace cl = cryptolens_io::latest;
+#ifdef _WIN32
+using Config = cl::Configuration_Windows<cl::MachineCodeComputer_static>;
+#else
+using Config = cl::Configuration_Unix<cl::MachineCodeComputer_static>;
+#endif
+
+int main()
+{
+    cl::basic_Error error;
+    cl::basic_Cryptolens<Config> sdk(error);
+    sdk.set_public_key(error, "YOUR_PUBLIC_KEY");
+    sdk.machine_code_computer.set_machine_code(error, "YOUR_MACHINE_CODE");
+
+    const std::string token = "YOUR_ACCESS_TOKEN";
+    const int product_id = 1234;
+    const std::string key = "YOUR_LICENSE_KEY";
+    auto license = sdk.activate(error, token, product_id, key);
+    if (error || !license) { return 1; }
+
+    if (license->get_f1()) {
+        // Enable feature 1.
+    }
+
+    std::string saved = license->to_string();
+    // Store saved for offline use.
+    return 0;
+}
+```
+
+Use a stable machine code and a token that permits activation and returning the license key.
+With `set_public_key`, only ordinary [unlimited licenses](#changing-a-license-to-unlimited-devices)
+can use an empty code. For a floating license, use
+`sdk.activate_floating(error, token, product_id, key, 120)`, where 120 is the lease interval in seconds.
+To inspect a license without activating, use `sdk.get_key(error, token, product_id, key)`.
+It can return a blocked or expired license.
+
+### Verifying a saved activation
+
+On startup, initialize the handle with the same trusted key and the current device ID.
+Read the saved string from disk, then check it against the expected product and license key.
+
+```cpp
+auto license = sdk.make_license_key(error, saved, product_id, key);
+if (error || !license) { return 1; }
+if (license->check().has_feature(1)) {
+    // Enable feature 1.
+}
+```
+
+For floating licenses, pass the same interval as the last argument. Loading cannot renew
+a lease. The two-argument `sdk.make_license_key(error, saved)` verifies the signature and
+loads the license for inspection. Use the overload above for activation checks.
+
+Existing RSA applications can keep the modulus and exponent setup below, including
+with the ML-DSA build option off. If upgrading to `set_public_key`, replace those two
+setup calls and keep using the same activation methods. Keep your RSA key to verify
+older RSA files. The SDK never falls back to another key automatically.
 
 ## Example projects
 
@@ -402,58 +482,25 @@ In this case the `web_api_response` string would be prepared and delivered one f
 thumb drive, and the application then reads this response from the device and stores it in
 the `web_api_response` string.
 
-## RSA and ML-DSA-44
+## License Server and custom requests
 
-If you already use the RSA examples above, you can keep your existing code. To use the same
-activation code with either RSA or ML-DSA-44, build the library with CMake, OpenSSL 3.5 or later
-and `-DCRYPTOLENS_ENABLE_ML_DSA=ON`. Link your application to the `cryptolens` target.
-
-Copy the one-line **ML-DSA Publisher Public Key** from
-[Account Security](https://app.cryptolens.io/Security#license-signing-keys). You can also use
-a PEM public key for either algorithm. The SDK selects the algorithm from the key.
+For a custom server or HTTP transport, the optional functions below also return
+`optional<LicenseKey>`. They use the same public key formats and build option as the
+[standard handle](#rsa-and-ml-dsa-44). Here, `transport` is a `cl::RequestHandler_WinHTTP`
+or `cl::RequestHandler_curl` initialized with `error`.
 
 ```cpp
-#include <cryptolens/LicenseServerMlDsa.hpp>
-#ifdef _WIN32
-#include <cryptolens/RequestHandler_WinHTTP.hpp>
-#else
-#include <cryptolens/RequestHandler_curl.hpp>
-#endif
-
-namespace cl = cryptolens_io::latest;
-
-int main()
-{
-    cl::LicenseOptions options;
-    options.public_key = "YOUR_PUBLIC_KEY";
-
-    const std::string token = "YOUR_ACCESS_TOKEN";
-    const int product_id = 1234;
-    const std::string key = "YOUR_LICENSE_KEY";
-    const std::string machine_code = "YOUR_MACHINE_CODE";
-
-    cl::basic_Error error;
-#ifdef _WIN32
-    cl::RequestHandler_WinHTTP transport(error);
-#else
-    cl::RequestHandler_curl transport(error);
-#endif
-
-    // Keep the signed response if you want to use the license offline.
-    std::string saved;
-    auto license = cl::activate_configured(
-        error, transport, options, token, product_id, key, machine_code, 0, &saved);
-
-    if (error || !license) {
-        return 1;
-    }
-
-    // Read the verified license fields from *license.
-    return 0;
+cl::LicenseOptions options;
+options.public_key = "YOUR_PUBLIC_KEY";
+std::string saved;
+auto license = cl::activate_configured(
+    error, transport, options, token, product_id, key, machine_code, 0, &saved);
+if (error || !license) { return 1; }
+if (license->get_f1()) {
+    // Enable feature 1.
 }
 ```
 
-Replace the example values with your own. Use a stable machine code for each device.
 For [unlimited licenses](#changing-a-license-to-unlimited-devices), you can pass `""`
 to both `activate_configured` and `load_configured_license` with a zero floating interval.
 With the configured API, node-locked licenses, floating requests and named assignments
@@ -488,7 +535,7 @@ when old registrations remain. Devolens issues no floating seat for an unlimited
 RSA can report a hidden limit as zero. By default, the SDK still enforces any signed
 registrations in that case. If you know that your RSA tokens always expose the actual
 machine limit, set `options.trust_zero_machine_limit = true` for activation and offline
-loading. With the original RSA API, set `cryptolens_handle.trust_zero_machine_limit = true`
+loading. With the standard handle, set `sdk.trust_zero_machine_limit = true`
 before activation. For a confirmed unlimited license, an old floating seat does not
 block ordinary activation or offline loading on another device. A floating request
 still requires a matching, unexpired lease whenever the response contains seats.
@@ -522,6 +569,7 @@ if (offline_error || !license) {
 
 This verifies the signature and repeats the activation checks locally. The signed response
 can be up to 8 MiB. For floating licenses, pass the original interval after `machine_code`.
+You can also pass the result of `license->to_string()` to `load_configured_license`.
 Loading the file cannot extend the lease.
 Reconnect periodically to pick up changes such as a license being blocked.
 

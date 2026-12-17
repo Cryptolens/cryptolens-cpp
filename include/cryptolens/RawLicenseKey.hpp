@@ -9,6 +9,8 @@
 
 namespace cryptolens_io {
 
+namespace latest { namespace detail { struct SignedLicenseReader; } }
+
 namespace v20190401 {
 
 /**
@@ -22,6 +24,9 @@ namespace v20190401 {
  *
  */
 class RawLicenseKey {
+  friend struct ::cryptolens_io::latest::detail::SignedLicenseReader;
+  friend class LicenseKey;
+
   RawLicenseKey
     ( std::string base64_license
     , std::string signature
@@ -35,6 +40,9 @@ class RawLicenseKey {
   std::string base64_license_;
   std::string signature_;
   std::string license_;
+  // ML-DSA signs a wrapper around the license. Preserve its exact signed envelope
+  // for offline verification instead of signing or encoding the extracted fields.
+  std::string signed_response_;
 public:
   std::string const& get_base64_license() const;
 

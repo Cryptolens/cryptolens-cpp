@@ -6,10 +6,14 @@
 #include <fstream>
 #include <memory>
 #include <vector>
+#include <openssl/bn.h>
+#include <openssl/core_names.h>
 #include <openssl/evp.h>
+#include <openssl/param_build.h>
 #include <openssl/pem.h>
 
 #include "ActivationData.hpp"
+#include "ResponseParser_ArduinoJson7.hpp"
 #include "base64.hpp"
 #include "cryptolens_internals.hpp"
 #include "validators/CorrectKeyValidator.hpp"
@@ -45,11 +49,51 @@ std::string public_key_id(EVP_PKEY* key)
 
 using SigningKey = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 
+// Accept the public-only RSAKeyValue exported by the dashboard. No general
+// XML processing or external references are needed for these two integers.
+SigningKey read_rsa_xml(std::string const& text)
+{
+  SigningKey invalid(nullptr, EVP_PKEY_free);
+  const std::string start = "<RSAKeyValue><Modulus>";
+  const std::string middle = "</Modulus><Exponent>";
+  const std::string end = "</Exponent></RSAKeyValue>";
+  auto split = text.find(middle);
+  if (text.compare(0, start.size(), start) != 0 || split == std::string::npos ||
+      text.size() < split + middle.size() + end.size() ||
+      text.compare(text.size() - end.size(), end.size(), end) != 0) { return invalid; }
+
+  auto offset = split + middle.size();
+  auto n = v20190401::internal::b64_decode(text.substr(start.size(), split - start.size()));
+  auto e = v20190401::internal::b64_decode(text.substr(offset, text.size() - end.size() - offset));
+  if (!n || n->empty() || !e || e->empty()) { return invalid; }
+
+  using Number = std::unique_ptr<BIGNUM, decltype(&BN_free)>;
+  Number modulus(BN_bin2bn(n->data(), static_cast<int>(n->size()), nullptr), BN_free);
+  Number exponent(BN_bin2bn(e->data(), static_cast<int>(e->size()), nullptr), BN_free);
+  std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> builder(
+      OSSL_PARAM_BLD_new(), OSSL_PARAM_BLD_free);
+  if (!modulus || !exponent || !builder ||
+      !OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_N, modulus.get()) ||
+      !OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_E, exponent.get())) { return invalid; }
+
+  std::unique_ptr<OSSL_PARAM, decltype(&OSSL_PARAM_free)> params(
+      OSSL_PARAM_BLD_to_param(builder.get()), OSSL_PARAM_free);
+  std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(
+      EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr), EVP_PKEY_CTX_free);
+  EVP_PKEY* key = nullptr;
+  if (!params || !context || EVP_PKEY_fromdata_init(context.get()) != 1 ||
+      EVP_PKEY_fromdata(context.get(), &key, EVP_PKEY_PUBLIC_KEY, params.get()) != 1) {
+    return invalid;
+  }
+  return SigningKey(key, EVP_PKEY_free);
+}
+
 SigningKey read_signing_key(std::string const& text, bool ml_dsa)
 {
   if (text.empty() || text.size() > INT_MAX || text.find('\0') != std::string::npos) {
     return SigningKey(nullptr, EVP_PKEY_free);
   }
+  if (text.front() == '<') { return read_rsa_xml(text); }
   if (!ml_dsa || text.find("-----BEGIN ") != std::string::npos) {
     std::unique_ptr<BIO, decltype(&BIO_free)> bio(
         BIO_new_mem_buf(text.data(), static_cast<int>(text.size())), BIO_free);
@@ -64,7 +108,7 @@ SigningKey read_signing_key(std::string const& text, bool ml_dsa)
   return key;
 }
 
-optional<std::string> fail(basic_Error& error, int subsystem, int reason = 0)
+optional<RawLicenseKey> fail(basic_Error& error, int subsystem, int reason = 0)
 {
   error.set(api::main(), subsystem, reason);
   return nullopt;
@@ -154,8 +198,11 @@ optional<LicenseSignatureAlgorithm> detail::select_algorithm(basic_Error& error,
     auto requested = options.signature_algorithm;
     bool automatic = requested == LicenseSignatureAlgorithm::Auto;
     if ((automatic || requested == LicenseSignatureAlgorithm::Rsa) &&
-        text.find("-----BEGIN ") != std::string::npos && EVP_PKEY_is_a(key.get(), "RSA") == 1) {
-      return LicenseSignatureAlgorithm::Rsa;
+        (text.front() == '<' || text.find("-----BEGIN ") != std::string::npos) &&
+        EVP_PKEY_is_a(key.get(), "RSA") == 1) {
+      std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> check(
+          EVP_PKEY_CTX_new(key.get(), nullptr), EVP_PKEY_CTX_free);
+      if (check && EVP_PKEY_public_check(check.get()) == 1) { return LicenseSignatureAlgorithm::Rsa; }
     }
     if ((automatic || requested == LicenseSignatureAlgorithm::MlDsa44) &&
         EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) {
@@ -166,21 +213,33 @@ optional<LicenseSignatureAlgorithm> detail::select_algorithm(basic_Error& error,
   return nullopt;
 }
 
-optional<std::string> detail::verify_configured_license(basic_Error& error,
+optional<RawLicenseKey> detail::SignedLicenseReader::read(basic_Error& error,
     std::string const& response_json, LicenseOptions const& options, int product_id,
-    std::string const& license_key, std::string const* machine_code, bool floating)
+    std::string const* license_key, std::string const* machine_code, bool floating)
 {
   using namespace errors;
   if (error) { return nullopt; }
-  if (license_key.empty() || license_key.find('\0') != std::string::npos ||
-      options.public_key.size() > INT_MAX) {
+  if ((license_key && (license_key->empty() || license_key->find('\0') != std::string::npos)) ||
+      (!license_key && machine_code) || options.public_key.size() > INT_MAX ||
+      options.signature_algorithm == LicenseSignatureAlgorithm::Auto) {
     return fail(error, Subsystem::Main, Main::INCORRECT_INPUT_PARAMETER);
   }
 
   bool ml_dsa = options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44;
   ArduinoJson::JsonDocument response;
-  if (response_json.size() > 8u * 1024 * 1024 || response_json.find('\0') != std::string::npos ||
-      deserializeJson(response, response_json)) {
+  if (response_json.size() > 8u * 1024 * 1024 || response_json.find('\0') != std::string::npos) {
+    return fail(error, Subsystem::Json);
+  }
+
+  // Existing C++ RSA files contain the exact encoded payload and signature.
+  const std::string prefix = "v20180502-";
+  if (!ml_dsa && response_json.compare(0, prefix.size(), prefix) == 0) {
+    auto split = response_json.find('-', prefix.size());
+    if (split == std::string::npos) { return fail(error, Subsystem::Json); }
+    response["result"] = 0;
+    response["licenseKey"] = response_json.substr(prefix.size(), split - prefix.size());
+    response["signature"] = response_json.substr(split + 1);
+  } else if (deserializeJson(response, response_json)) {
     return fail(error, Subsystem::Json);
   }
 
@@ -202,8 +261,13 @@ optional<std::string> detail::verify_configured_license(basic_Error& error,
     return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
   }
 
-  auto payload = v20190401::internal::b64_decode(encoded_payload.as<std::string>());
-  auto signature = v20190401::internal::b64_decode(encoded_signature.as<std::string>());
+  auto payload_text = encoded_payload.as<std::string>();
+  auto signature_text = encoded_signature.as<std::string>();
+  if (payload_text.find('\0') != std::string::npos || signature_text.find('\0') != std::string::npos) {
+    return fail(error, Subsystem::Base64);
+  }
+  auto payload = v20190401::internal::b64_decode(payload_text);
+  auto signature = v20190401::internal::b64_decode(signature_text);
   if (!payload || payload->empty() || !signature || signature->empty()) {
     return fail(error, Subsystem::Base64);
   }
@@ -234,43 +298,62 @@ optional<std::string> detail::verify_configured_license(basic_Error& error,
 
   auto license = ml_dsa ? signed_payload["license"].as<ArduinoJson::JsonVariantConst>()
                         : signed_payload.as<ArduinoJson::JsonVariantConst>();
-  if (!license["ProductId"].is<int>() || license["ProductId"].as<int>() != product_id) {
+  if (!license["ProductId"].is<int>() || (license_key && license["ProductId"].as<int>() != product_id)) {
     return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
   }
-  // Verified requests require a signed key, even with restricted RSA access tokens.
-  if (license["Key"].isNull()) {
-    return fail(error, Subsystem::Main, Main::ACCESS_DENIED);
-  }
-  if (!license["Key"].is<const char*>() ||
-      !v20190401::internal::same_license_key(license["Key"].as<std::string>(), license_key)) {
-    return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
+  if (license_key) {
+    // Verified requests require a signed key, even with restricted RSA access tokens.
+    if (license["Key"].isNull()) {
+      return fail(error, Subsystem::Main, Main::ACCESS_DENIED);
+    }
+    if (!license["Key"].is<const char*>() ||
+        !v20190401::internal::same_license_key(license["Key"].as<std::string>(), *license_key)) {
+      return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
+    }
   }
   if (machine_code && !valid_activation(error, license, *machine_code, floating, options)) {
     return nullopt;
   }
 
   std::string claims;
-  serializeJson(license, claims);
-  return claims;
+  if (ml_dsa) {
+    serializeJson(license, claims);
+  } else {
+    claims.assign(payload->begin(), payload->end());
+  }
+  RawLicenseKey raw(std::move(payload_text), std::move(signature_text), std::move(claims));
+  if (ml_dsa) { raw.signed_response_ = response_json; }
+  return raw;
 }
 
-optional<std::string> load_configured_license(basic_Error& error, LicenseOptions const& options,
+optional<LicenseKey> detail::as_license_key(basic_Error& error, optional<RawLicenseKey> raw)
+{
+  if (error || !raw) { return nullopt; }
+  ResponseParser_ArduinoJson7 parser(error);
+  auto info = parser.make_license_key_information(error, *raw);
+  if (error || !info) { return nullopt; }
+  return LicenseKey(std::move(*info), std::move(*raw));
+}
+
+optional<LicenseKey> load_configured_license(basic_Error& error, LicenseOptions const& options,
     std::string const& response_json, int product_id, std::string const& license_key,
     std::string const& machine_code, int floating_time_interval)
 {
   if (error) { return nullopt; }
   if (floating_time_interval < 0 ||
       !detail::valid_activation_code(options, machine_code, floating_time_interval)) {
-    return fail(error, errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
+    error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
+    return nullopt;
   }
   auto algorithm = detail::select_algorithm(error, options);
   if (!algorithm) { return nullopt; }
   auto selected = options;
   selected.signature_algorithm = *algorithm;
-  auto claims = detail::verify_configured_license(error, response_json, selected, product_id,
-                                                   license_key, &machine_code, floating_time_interval > 0);
+  auto raw = detail::SignedLicenseReader::read(error, response_json, selected, product_id,
+                                               &license_key, &machine_code, floating_time_interval > 0);
+  auto result = detail::as_license_key(error, std::move(raw));
   if (error) { error.set_call(api::main(), errors::Call::BASIC_CRYPTOLENS_MAKE_LICENSE_KEY); }
-  return claims;
+  return result;
 }
 
 optional<std::string> verify_local_ml_dsa_license(std::string const& response_json,
@@ -280,7 +363,10 @@ optional<std::string> verify_local_ml_dsa_license(std::string const& response_js
   options.public_key = trusted_public_key_pem;
   options.signature_algorithm = LicenseSignatureAlgorithm::MlDsa44;
   basic_Error error;
-  return detail::verify_configured_license(error, response_json, options, product_id, license_key, nullptr, false);
+  auto raw = detail::SignedLicenseReader::read(error, response_json, options, product_id,
+                                               &license_key, nullptr, false);
+  if (!raw) { return nullopt; }
+  return raw->get_license();
 }
 
 optional<std::string> verify_ml_dsa_activation_file(

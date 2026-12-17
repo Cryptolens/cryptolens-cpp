@@ -16,6 +16,9 @@
 #include "LicenseKeyInformation.hpp"
 #include "Message.hpp"
 #include "RawLicenseKey.hpp"
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#include "LicenseServerMlDsa.hpp"
+#endif
 
 #ifdef CRYPTOLENS_INCLUDE_METHODS_WITHOUT_RESPONSE_PARSER
 #include "ResponseParser_ArduinoJson7.hpp"
@@ -270,6 +273,25 @@ public:
   , activate_validator(e), get_key_validator(e)
   { }
 
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  // Set a trusted RSA or ML-DSA-44 key once. An invalid replacement must never
+  // leave the previous public key (or a legacy RSA verifier) in use.
+  void set_public_key(basic_Error& e, std::string const& public_key)
+  {
+    if (e) { return; }
+    signing_ = latest::LicenseOptions{};
+    signing_->public_key = public_key;
+    auto algorithm = latest::detail::select_algorithm(e, *signing_);
+    if (algorithm) { signing_->signature_algorithm = *algorithm; }
+    // The handle's configured ActivateValidator controls license expiry.
+    signing_->check_expiry = false;
+  }
+
+  // Verify a saved activation against the expected identity and the current device.
+  optional<LicenseKey> make_license_key(basic_Error& e, std::string const& saved,
+      int product_id, std::string const& key, int floating_time_interval = 0);
+#endif
+
   optional<LicenseKey>
   activate
     ( basic_Error & e
@@ -383,6 +405,27 @@ public:
   typename Configuration::template GetKeyValidator<internal::GetKeyEnvironment> get_key_validator;
 
 private:
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  optional<latest::LicenseOptions> signing_;
+
+  latest::LicenseOptions signing_options() const
+  {
+    auto options = *signing_;
+    options.trust_zero_machine_limit = trust_zero_machine_limit;
+    return options;
+  }
+#endif
+
+  bool trusted_machine_limit() const
+  {
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+    if (signing_ && signing_->signature_algorithm == latest::LicenseSignatureAlgorithm::MlDsa44) {
+      return true; // Hidden ML-DSA machine limits are omitted, never encoded as zero.
+    }
+#endif
+    return trust_zero_machine_limit;
+  }
+
   optional<RawLicenseKey>
   activate_
     ( basic_Error & e
@@ -492,7 +535,7 @@ basic_Cryptolens<Configuration>::activate
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, false, trust_zero_machine_limit);
+                                            fields_to_return, false, trusted_machine_limit());
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
@@ -628,7 +671,7 @@ basic_Cryptolens<Configuration>::activate_floating
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, true, trust_zero_machine_limit);
+                                            fields_to_return, true, trusted_machine_limit());
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 
@@ -686,6 +729,13 @@ basic_Cryptolens<Configuration>::activate_
   )
 {
   if (e) { return nullopt; }
+
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  if (signing_) {
+    return latest::detail::request_signed_license(e, request_handler, signing_options(), token,
+        product_id, key, &machine_code, 0, nullptr, fields_to_return, friendly_name);
+  }
+#endif
 
   if (!internal::valid_key_arguments(token, key) || !internal::valid_legacy_machine_code(machine_code)) {
     e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
@@ -766,6 +816,14 @@ basic_Cryptolens<Configuration>::activate_floating_
     e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
   }
+
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  if (signing_) {
+    return latest::detail::request_signed_license(e, request_handler, signing_options(), token,
+        product_id, key, &machine_code, static_cast<int>(floating_time_interval), nullptr,
+        fields_to_return, friendly_name);
+  }
+#endif
 
   auto request = request_handler.post_request(e, "api.cryptolens.io", "/api/key/Activate");
 
@@ -919,23 +977,32 @@ basic_Cryptolens<Configuration>::get_key_
     return nullopt;
   }
 
-  auto request = request_handler.post_request(e, "api.cryptolens.io", "/api/key/GetKey");
+  optional<RawLicenseKey> raw_license_key;
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  if (signing_) {
+    raw_license_key = latest::detail::request_signed_license(e, request_handler, signing_options(),
+        token, product_id, key, nullptr, 0, nullptr, fields_to_return);
+  } else
+#endif
+  {
+    auto request = request_handler.post_request(e, "api.cryptolens.io", "/api/key/GetKey");
 
-  std::ostringstream product_id_; product_id_ << product_id;
-  std::ostringstream fields_to_return_; fields_to_return_ << fields_to_return;
+    std::ostringstream product_id_; product_id_ << product_id;
+    std::ostringstream fields_to_return_; fields_to_return_ << fields_to_return;
 
-  std::string response =
-    request.add_argument(e, "token"         , token.c_str())
-           .add_argument(e, "ProductId"     , product_id_.str().c_str())
-           .add_argument(e, "Key"           , key.c_str())
-           .add_argument(e, "Sign"          , "true")
-           .add_argument(e, "FieldsToReturn", fields_to_return_.str().c_str())
-           .add_argument(e, "SignMethod"    , "1")
-           .add_argument(e, "ModelVersion"  , "3")
-           .add_argument(e, "v"             , "1")
-           .make(e);
+    std::string response =
+      request.add_argument(e, "token"         , token.c_str())
+             .add_argument(e, "ProductId"     , product_id_.str().c_str())
+             .add_argument(e, "Key"           , key.c_str())
+             .add_argument(e, "Sign"          , "true")
+             .add_argument(e, "FieldsToReturn", fields_to_return_.str().c_str())
+             .add_argument(e, "SignMethod"    , "1")
+             .add_argument(e, "ModelVersion"  , "3")
+             .add_argument(e, "v"             , "1")
+             .make(e);
 
-  optional<RawLicenseKey> raw_license_key = handle_activate_raw(e, this->response_parser, this->signature_verifier, response);
+    raw_license_key = handle_activate_raw(e, this->response_parser, this->signature_verifier, response);
+  }
   auto y = internal::parse_verified_license(e, response_parser, raw_license_key);
   if (e) { return nullopt; }
 
@@ -1005,6 +1072,15 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error & e, std::string c
 {
   if (e) { return nullopt; }
 
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  if (signing_) {
+    auto raw = latest::detail::SignedLicenseReader::read(e, s, *signing_, 0, nullptr, nullptr, false);
+    auto info = internal::parse_verified_license(e, response_parser, raw);
+    if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_MAKE_LICENSE_KEY); return nullopt; }
+    return LicenseKey(std::move(*info), std::move(*raw));
+  }
+#endif
+
   optional<RawLicenseKey> raw_license_key;
 
   raw_license_key =
@@ -1052,6 +1128,41 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error & e, std::string c
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_MAKE_LICENSE_KEY); return nullopt; }
   return LicenseKey(std::move(*license_key_information), std::move(*raw_license_key));
 }
+
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+template<typename Configuration>
+optional<LicenseKey>
+basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string const& saved,
+    int product_id, std::string const& key, int floating_time_interval)
+{
+  if (e) { return nullopt; }
+
+  auto machine = machine_code_computer.get_machine_code(e);
+  if (e) { return nullopt; }
+  if (floating_time_interval < 0 || !internal::valid_key_arguments("", key) ||
+      !internal::valid_legacy_machine_code(machine)) {
+    e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
+    return nullopt;
+  }
+
+  auto license = signing_
+      ? latest::load_configured_license(e, signing_options(), saved, product_id, key,
+                                        machine, floating_time_interval)
+      : make_license_key(e, saved);
+  if (e || !license) { return nullopt; }
+
+  if (license->get_block()) {
+    e.set(api::main(), errors::Subsystem::Main, errors::Main::KEY_BLOCKED);
+    return nullopt;
+  }
+
+  internal::ActivateEnvironment env(license->get_license_key_information(), product_id, key,
+                                    machine, 0, floating_time_interval > 0, trusted_machine_limit());
+  activate_validator.validate(e, env);
+  if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_MAKE_LICENSE_KEY); return nullopt; }
+  return license;
+}
+#endif
 
 namespace internal {
 

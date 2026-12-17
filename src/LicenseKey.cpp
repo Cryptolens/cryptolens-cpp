@@ -9,11 +9,13 @@ namespace cryptolens_io {
 namespace v20190401 {
 
 LicenseKey::LicenseKey(LicenseKeyInformation && license_key_information, RawLicenseKey && raw_license_key)
-: info_(license_key_information), raw_(raw_license_key)
+: info_(std::move(license_key_information)), raw_(std::move(raw_license_key))
 { }
 
 std::string
 LicenseKey::to_string() const {
+  if (!raw_.signed_response_.empty()) { return raw_.signed_response_; }
+
   std::string s;
 
   s += "v20180502-";
