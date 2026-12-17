@@ -60,6 +60,19 @@ optional<std::string> load_configured_license(
     int floating_time_interval = 0);
 
 namespace detail {
+inline bool permits_unlimited_devices(LicenseOptions const& options)
+{
+  return !options.require_machine_match &&
+         (options.trust_zero_machine_limit || server_base(options.server_url) == hosted_server_url());
+}
+
+inline bool valid_activation_code(LicenseOptions const& options, std::string const& code, int interval)
+{
+  // Only an ordinary activation can defer the decision until the signed limit is known.
+  if (code.empty()) { return interval == 0 && permits_unlimited_devices(options); }
+  return v20190401::internal::valid_machine_code(code);
+}
+
 optional<LicenseSignatureAlgorithm> select_algorithm(basic_Error& error, LicenseOptions const& options);
 optional<std::string> verify_configured_license(basic_Error& error, std::string const& response_json,
     LicenseOptions const& options, int product_id, std::string const& license_key,
@@ -80,7 +93,7 @@ optional<std::string> request_configured_license(
   if (!scheme_length || base.size() <= scheme_length || base[scheme_length] == '/' ||
       base.find_first_of("@?#") != std::string::npos || base.find('\0') != std::string::npos ||
       !v20190401::internal::valid_key_arguments(token, license_key) ||
-      (machine_code && !v20190401::internal::valid_machine_code(*machine_code)) ||
+      (machine_code && !valid_activation_code(options, *machine_code, floating_time_interval)) ||
       floating_time_interval < 0) {
     error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;

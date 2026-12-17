@@ -126,9 +126,10 @@ above corresponds to the following value on the website
 <RSAKeyValue><Modulus>ABCDEFGHI1234</Modulus><Exponent>ABCD</Exponent></RSAKeyValue>
 ```
 
-In this example we set the machine code to `"289jf2afs3"`. Replace it with a stable,
-nonempty ID for the current device. Activation rejects missing or whitespace-only
-IDs before sending a request. For `activate_floating`, pass a positive interval in seconds.
+In this example we set the machine code to `"289jf2afs3"`. Replace it with a stable
+ID for the current device. If your license allows [unlimited devices](#changing-a-license-to-unlimited-devices),
+you can leave the static machine code empty for ordinary activation.
+For `activate_floating`, supply a nonempty ID and a positive interval in seconds.
 
 Now that the handle class has been set up, we can attempt to activate a license key
 
@@ -449,9 +450,11 @@ int main()
 }
 ```
 
-Replace the example values with your own. Use a stable, nonempty machine code for each
-device. If you cannot identify the device, skip activation. The configured API rejects
-empty or whitespace-only machine codes before sending a request.
+Replace the example values with your own. Use a stable machine code for each device.
+For [unlimited licenses](#changing-a-license-to-unlimited-devices), you can pass `""`
+to both `activate_configured` and `load_configured_license` with a zero floating interval.
+Floating requests and named assignments require a nonempty ID. Whitespace-only codes
+and codes containing a null character are always rejected.
 The access token needs permission to activate the license and return its key.
 If an existing RSA token hides the key, the original RSA API still works as before.
 The configured methods return `ACCESS_DENIED` if a signed RSA response omits the key.
@@ -468,6 +471,11 @@ This also applies to the original RSA `activate_floating` method and to
 and the library together when upgrading because `ActivationData` now stores the lease expiry.
 
 ### Changing a license to unlimited devices
+
+Use an empty machine code only when you know **Maximum Number of Machines** is zero.
+The SDK sends the usual `Activate` request and checks the signed limit in the response.
+No `GetKey` permission is needed. If a license might be node-locked, supply a device ID.
+Otherwise the server may register the empty code before the SDK rejects the response.
 
 Devolens can retain old device registrations when you set **Maximum Number of Machines**
 to zero. ML-DSA omits a hidden limit, so an explicit zero lets new devices activate even

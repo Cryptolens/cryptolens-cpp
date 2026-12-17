@@ -102,11 +102,10 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
 
   // Local named assignments still require a match when capacity is unlimited.
   // Hosted ML-DSA omits a hidden limit. Restricted RSA can represent it as zero.
-  const bool hosted = detail::server_base(options.server_url) == detail::hosted_server_url();
   const bool trust_limit = options.trust_zero_machine_limit ||
-      (hosted && options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44);
+                           options.signature_algorithm == LicenseSignatureAlgorithm::MlDsa44;
   auto limit = license["MaxNoOfMachines"];
-  bool unlimited = !options.require_machine_match && (hosted || options.trust_zero_machine_limit) &&
+  bool unlimited = detail::permits_unlimited_devices(options) &&
                    limit.is<int>() && limit.as<int>() == 0;
   auto expected = floating ? "floating:" + machine_code : machine_code;
 
@@ -129,7 +128,8 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
     // A previous floating seat can outlive a change to unlimited devices.
     // Only a floating request or a direct seat match depends on its lease.
     if (!trust_limit || (seat && (floating || mid == expected))) { unlimited = false; }
-    if (mid != expected) { continue; }
+    // A blank historical registration is never evidence of a device match.
+    if (machine_code.empty() || mid != expected) { continue; }
     if (!seat) { return true; }
 
     auto lease = machine["FloatingExpires"];
@@ -259,7 +259,8 @@ optional<std::string> load_configured_license(basic_Error& error, LicenseOptions
     std::string const& machine_code, int floating_time_interval)
 {
   if (error) { return nullopt; }
-  if (!v20190401::internal::valid_machine_code(machine_code) || floating_time_interval < 0) {
+  if (floating_time_interval < 0 ||
+      !detail::valid_activation_code(options, machine_code, floating_time_interval)) {
     return fail(error, errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
   }
   auto algorithm = detail::select_algorithm(error, options);

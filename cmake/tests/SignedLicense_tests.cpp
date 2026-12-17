@@ -99,10 +99,13 @@ struct Transport {
   int calls = 0;
   bool offline = false;
   std::string model_version;
+  std::string endpoint;
+  bool sent_empty_code = false;
   struct Request {
     Transport& parent;
     Request& add_argument(cl::basic_Error&, const char* name, const char* value) {
       if (std::string(name) == "ModelVersion") { parent.model_version = value; }
+      if (std::string(name) == "MachineCode") { parent.sent_empty_code = *value == '\0'; }
       return *this;
     }
     std::string make(cl::basic_Error& error) {
@@ -114,7 +117,9 @@ struct Transport {
       return parent.response;
     }
   };
-  Request post_request(cl::basic_Error&, const char*, const char*) {
+  Request post_request(cl::basic_Error&, const char*, const char* path) {
+    endpoint = path;
+    sent_empty_code = false;
     model_version.clear();
     return Request{*this};
   }
@@ -151,8 +156,10 @@ void exercise_legacy_rsa()
   for (const auto& code : {std::string(), std::string(" \t"), std::string("Device\0X", 8)}) {
     error.reset(api);
     sdk.machine_code_computer.set_machine_code(error, code);
-    require(!sdk.activate(error, "token", 42, "abc") && error, "Invalid legacy machine code");
-    error.reset(api);
+    if (!code.empty()) {
+      require(!sdk.activate(error, "token", 42, "abc") && error, "Invalid legacy machine code");
+      error.reset(api);
+    }
     require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error, "Invalid legacy floating ID");
   }
   error.reset(api);
@@ -160,11 +167,27 @@ void exercise_legacy_rsa()
   require(!sdk.activate_floating(error, "token", 42, "abc", 0) && error && http.calls == 0,
           "Invalid legacy activation must not register a device");
 
-  const std::string prefix = R"({"ProductId":42,"Key":"AbC","Created":1,"Period":1,"SignDate":1,)"
-      R"("TrialActivation":false,"Expires":4102444800,"MaxNoOfMachines":1,)"
+  const std::string fields = R"({"ProductId":42,"Key":"AbC","Created":1,"Period":1,"SignDate":1,)"
+      R"("TrialActivation":false,"Expires":4102444800,)"
       R"("F1":true,"F2":false,"F3":false,"F4":false,"F5":false,"F6":false,"F7":false,"F8":false,)";
+  error.reset(api);
+  sdk.machine_code_computer.set_machine_code(error, "");
+  http.response = signer.sign(fields + R"("Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[]})");
+  auto unlimited = sdk.activate(error, "token", 42, "abc");
+  require(unlimited && !error && http.calls == 1 && http.endpoint == "/api/key/Activate" &&
+          http.sent_empty_code, "Unlimited legacy activation needs only Activate permission");
+  require(sdk.make_license_key(error, unlimited->to_string()) && !error, "Saved unlimited RSA license");
+  require(sdk.activate_raw(error, "token", 42, "abc") && !error, "Unlimited raw activation");
+
+  const std::string prefix = fields + R"("MaxNoOfMachines":1,)";
+  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"","Time":1}]})");
+  require(!sdk.activate(error, "token", 42, "abc") && error, "A blank ID cannot satisfy a device lock");
+  error.reset(api);
+  require(!sdk.activate_raw(error, "token", 42, "abc") && error, "Raw activation also needs a zero limit");
+
   const std::string seat = R"("ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":4102444800}]})";
   error.reset(api);
+  sdk.machine_code_computer.set_machine_code(error, "Device");
   http.response = signer.sign(prefix + R"("Block":false,)" + seat);
   auto license = sdk.get_key(error, "token", 42, "abc");
   require(license && !error && http.model_version == "3" &&
@@ -206,9 +229,9 @@ void exercise(bool ml)
   cl::api::main api;
   Transport handler;
   std::string saved;
-  auto activate = [&](int interval) -> cl::optional<std::string> {
+  auto activate = [&](int interval, std::string const& machine = "Device") -> cl::optional<std::string> {
     error.reset(api);
-    return cl::activate_configured(error, handler, options, "token", 42, "aBc", "Device", interval, &saved);
+    return cl::activate_configured(error, handler, options, "token", 42, "aBc", machine, interval, &saved);
   };
   auto get = [&]() -> cl::optional<std::string> {
     error.reset(api);
@@ -247,14 +270,11 @@ void exercise(bool ml)
     require(!cl::activate_configured(error, handler, options, "token", 42, "aBc", code, 120, &saved)
             && error && error.get_reason(api) == cl::errors::Main::INCORRECT_INPUT_PARAMETER,
             "Invalid machine code");
+    if (!code.empty()) {
+      require(!activate(0, code) && error, "Reject malformed codes during ordinary activation");
+    }
     require(handler.calls == initial_calls && saved == cached, "Invalid codes must not reach the server");
-    require(!load(saved, code) && error, "Reject invalid machine codes offline");
-  }
-  if (ml) {
-    error.reset(api);
-    require(!cl::activate_hosted_ml_dsa_license(error, handler, "token", signer.compact,
-                                                42, "abc", "") && error && handler.calls == initial_calls,
-            "Hosted activation rejects an empty machine code before sending");
+    require(!load(saved, code) && error, "Locked licenses require a valid machine code offline");
   }
   handler.offline = true;
   require(!activate(0) && error && saved == cached, "Failed activation keeps the saved response");
@@ -309,11 +329,36 @@ void exercise(bool ml)
   require(!activate(0) && error, "Wrong machine");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0})");
   require(activate(0) && !error, "Unlimited devices");
+  const int before_empty = handler.calls;
+  require(activate(0, "") && !error && handler.calls == before_empty + 1 &&
+          handler.endpoint == "/api/key/Activate" && handler.sent_empty_code,
+          "An empty machine code still uses Activate and sends exactly one request");
+  require(load(saved, "") && !error, "An unlimited license works offline without a machine code");
+  require(!load(saved, "", 120) && error, "Floating use always needs a machine code");
+  if (ml) {
+    error.reset(api);
+    require(cl::activate_hosted_ml_dsa_license(error, handler, "token", signer.compact,
+                                              42, "abc", "") && !error, "Unlimited hosted ML-DSA activation");
+  }
+
+  const auto unlimited = saved;
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":""}]})");
+  require(!activate(0, "") && error && !load(handler.response, "") && error && saved == unlimited,
+          "A blank registration cannot satisfy a device lock or replace the saved license");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"ActivatedMachines":[]})");
+  require(!activate(0, "") && error && !load(handler.response, "") && error,
+          "An omitted limit cannot authorize an empty code");
+  handler.response = signer.sign(key_fields + R"("Block":true,"Expires":4102444800,"MaxNoOfMachines":0})");
+  require(!activate(0, "") && error && !load(handler.response, "") && error && saved == unlimited,
+          "An unlimited license must still be unblocked");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[]})");
   require(activate(120) && !error, "Unlimited license with a requested floating interval");
   require(cl::load_configured_license(error, options, saved, 42, "aBc", "Other", 120) && !error,
           "An unlimited license has no lease to renew");
   options.require_machine_match = true;
+  const int before_strict = handler.calls;
+  require(!activate(0, "") && error && handler.calls == before_strict && !load(saved, "") && error,
+          "Mandatory device checks reject empty IDs before activation and offline");
   require(!activate(120) && error && !load(saved, "Device") && error,
           "A registration is required when the application explicitly requests one");
   options.require_machine_match = false;
@@ -321,6 +366,9 @@ void exercise(bool ml)
   // A locally managed license can have unlimited capacity but require an assignment.
   const auto hosted_url = options.server_url;
   options.server_url = "https://licenses.internal/";
+  const int before_local = handler.calls;
+  require(!activate(0, "") && error && handler.calls == before_local && !load(saved, "") && error,
+          "Local named licenses require an ID before activation and offline");
   require(!activate(0) && error && !load(handler.response, "Device") && error,
           "A local license with no assignments cannot authorize a device");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Device"}]})");
@@ -345,10 +393,14 @@ void exercise(bool ml)
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Other"}]})");
   if (!ml) {
     require(!activate(0) && error, "An ambiguous RSA limit still requires a matching device");
+    require(!activate(0, "") && error && !load(handler.response, "") && error,
+            "An empty machine code cannot override a restricted RSA registration");
     options.trust_zero_machine_limit = true;
   }
   require(activate(0) && !error && load(saved, "Device"),
           "A confirmed unlimited license can retain old registrations");
+  require(activate(0, "") && load(saved, "") && !error,
+          "A trusted zero allows an empty ID even with old registrations");
   require(activate(120) && !error, "Old registrations do not require a new floating seat");
   options.require_machine_match = true;
   require(!activate(0) && error && !load(saved, "Device") && error,

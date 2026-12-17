@@ -76,6 +76,8 @@ void check_machine_registration()
   const std::string historical = R"([{"Mid":null,"Time":10},{"Mid":"Device","Time":20}])";
   expect(accepts(historical, "Device", false), "A missing historical ID cannot hide a valid registration.");
   expect(!accepts(R"([{"Mid":null,"Time":10}])", "Other", false), "A missing ID cannot authorize a device.");
+  expect(accepts("[]", "", false), "Ordinary unlimited activation does not need a device ID.");
+  expect(!accepts(registered, "", false), "An empty ID cannot override a restricted RSA registration.");
   expect(accepts(registered, "Device", false), "A hidden limit can still have a matching device.");
   expect(!accepts(registered, "Other", false), "Zero must not override a signed registration.");
   expect(accepts(seat, "Device", true), "Keep a floating seat after a null entry.");
@@ -87,6 +89,7 @@ void check_machine_registration()
   expect(!accepts(missing, "Device", true), "Reject seats without a signed expiry.");
 
   trust_limit = true;
+  expect(accepts(registered, "", false), "A trusted zero permits empty IDs with historical registrations.");
   expect(accepts(registered, "Other", false), "A confirmed unlimited license can retain old registrations.");
   expect(accepts(registered, "Other", true), "Old registrations do not require a new lease.");
   expect(accepts(seat, "Other", false), "Old seats cannot block ordinary activation on an unlimited license.");
