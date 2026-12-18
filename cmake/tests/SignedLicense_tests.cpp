@@ -1,9 +1,11 @@
+#include <devolens/Key.hpp>
 #include <cryptolens/Key.hpp>
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 #include <openssl/bn.h>
 
 #ifdef CRYPTOLENS_TEST_NATIVE_RSA
+#include <devolens/Client.hpp>
 #include <cryptolens/core.hpp>
 #include <cryptolens/MachineCodeComputer_static.hpp>
 #ifdef _WIN32
@@ -17,6 +19,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace cl = cryptolens_io::latest;
@@ -155,6 +158,9 @@ using NativeConfiguration = cl::Configuration_Windows_CheckExpires<cl::MachineCo
 #else
 using NativeConfiguration = cl::Configuration_Unix_CheckExpires<cl::MachineCodeComputer_static>;
 #endif
+
+static_assert(std::is_same<devolens::Client, cl::basic_Cryptolens<NativeConfiguration>>::value,
+              "The Devolens client must use the existing platform configuration");
 
 struct LegacyConfiguration : NativeConfiguration {
   using RequestHandler = Transport;
@@ -313,11 +319,14 @@ void exercise_public_key()
 {
   // Compile and link the public six-argument call with the real platform client.
   // An invalid public key stops before any HTTP request can be sent.
-  cl::basic_Error invalid;
-  require(!cl::Key::Activate(invalid, "token", "invalid", 42, "abc", "Device") &&
-          invalid.get_reason(cl::api::main()) == cl::errors::Main::INCORRECT_INPUT_PARAMETER,
+  using devolens::Key;
+  using devolens::Error;
+
+  Error invalid;
+  require(!Key::Activate(invalid, "token", "invalid", 42, "abc", "Device") &&
+          invalid.get_reason() == cl::errors::Main::INCORRECT_INPUT_PARAMETER,
           "Default Key::Activate rejects an invalid public key");
-  invalid.reset(cl::api::main());
+  invalid.reset();
   cl::LicenseOptions invalid_options;
   require(!cl::Key::Activate(invalid, "token", invalid_options, 42, "abc", "Device") && invalid,
           "Default Key::Activate also validates the key supplied in LicenseOptions");
@@ -457,9 +466,9 @@ void exercise_public_key()
 void exercise(bool ml)
 {
   Signer signer(ml);
-  cl::LicenseOptions options;
+  devolens::LicenseOptions options;
   options.public_key = ml ? signer.compact : signer.pem;
-  cl::basic_Error error;
+  devolens::Error error;
   cl::api::main api;
   Transport handler;
   std::string saved;
@@ -473,7 +482,7 @@ void exercise(bool ml)
   };
   auto load = [&](std::string const& data, std::string const& machine, int interval = 0) -> cl::optional<cl::LicenseKey> {
     error.reset(api);
-    return cl::load_configured_license(error, options, data, 42, "ABC", machine, interval);
+    return devolens::load_configured_license(error, options, data, 42, "ABC", machine, interval);
   };
 
   const std::string identity = key_fields + R"("Block":false,)";
@@ -482,7 +491,7 @@ void exercise(bool ml)
   handler.response = signer.sign(identity +
       R"("Expires":4891363200,"MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":"Device","Time":1,"FriendlyName":"Laptop"}]})");
 
-  cl::optional<cl::LicenseKey> license = cl::Key::Activate(
+  cl::optional<cl::LicenseKey> license = devolens::Key::Activate(
       error, handler, "token", options.public_key, 42, "aBc", "Device");
   require(license && !error && license->get_f1() && license->check().is_on_right_machine("Device"),
           "Key::Activate returns a verified LicenseKey");

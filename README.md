@@ -1,4 +1,4 @@
-# Cryptolens Client API for C++
+# Devolens C++ SDK
 
 The easiest way to verify a license key in your C++ application is to use `Key::Activate`. You can use the same example for RSA and ML-DSA-44 by changing the public key.
 
@@ -35,14 +35,14 @@ cmake --build build --config Release
 Let's say you have two versions of your application, Basic and Pro. In the example below, we activate the license and check if Feature 1 is enabled. If it is, we give the customer access to the Pro version.
 
 ```cpp
-#include <cryptolens/Key.hpp>
+#include <devolens/Key.hpp>
 
-namespace cl = cryptolens_io::latest;
-using cl::Key;
+using devolens::Key;
+using devolens::Error;
 
 int main()
 {
-    cl::basic_Error error;
+    Error error;
     const std::string token = "YOUR_ACCESS_TOKEN";
     const std::string publicKey = "YOUR_PUBLIC_KEY";
     const int productId = 3646;
@@ -86,10 +86,10 @@ What if a customer activates the license today and wants to use your application
 In the last part of the example above, we used `license->to_string()`. Save the entire string to a file, e.g. `licensefile.skm`. The next time the application starts, read the file into `saved` and use the code below. As before, get the public key, product ID, customer's license key and current machine code independently of the file.
 
 ```cpp
-cl::LicenseOptions options;
+devolens::LicenseOptions options;
 options.public_key = publicKey;
-cl::basic_Error offlineError;
-auto loaded = cl::load_configured_license(
+devolens::Error offlineError;
+auto loaded = devolens::load_configured_license(
     offlineError, options, saved, productId, key, machineCode);
 if (offlineError || !loaded) { return 1; }
 
@@ -112,28 +112,18 @@ If you're using RSA and have set **Maximum Number of Machines** to zero, you may
 
 A customer may want to install your application on ten computers and use it on any three at a time. To do this, set **Maximum Number of Machines** to `3` and call `activate_floating`.
 
-In this example, we reuse the same `basic_Cryptolens` object each time we renew the seat.
+In this example, we reuse the same `devolens::Client` object each time we renew the seat.
 
 ```cpp
-#include <cryptolens/core.hpp>
-#include <cryptolens/MachineCodeComputer_static.hpp>
-#ifdef _WIN32
-#include <cryptolens/Configuration_Windows.hpp>
-#else
-#include <cryptolens/Configuration_Unix.hpp>
-#endif
+#include <devolens/Client.hpp>
 
-namespace cl = cryptolens_io::latest;
-#ifdef _WIN32
-using Config = cl::Configuration_Windows<cl::MachineCodeComputer_static>;
-#else
-using Config = cl::Configuration_Unix<cl::MachineCodeComputer_static>;
-#endif
+using devolens::Client;
+using devolens::Error;
 
 int main()
 {
-    cl::basic_Error error;
-    cl::basic_Cryptolens<Config> sdk(error);
+    Error error;
+    Client sdk(error);
     sdk.set_public_key(error, "YOUR_PUBLIC_KEY");
     sdk.machine_code_computer.set_machine_code(error, "YOUR_MACHINE_CODE");
 
@@ -172,17 +162,17 @@ By default, the library handles this as follows.
 - **Online** - A zero with an empty list of machines passes the machine check. If the two old registrations are still there, the library looks for the current machine.
 - **Offline** - The library looks for the current machine even if the list is empty. This is why an unlimited RSA license can work online and fail offline.
 
-Only enable `trust_zero_machine_limit` if **every RSA response your application accepts includes the actual limit**. This tells the library that a zero really does mean unlimited devices. Set this in your application and pass the same `options` to `Key::Activate` and `cl::load_configured_license`.
+Only enable `trust_zero_machine_limit` if **every RSA response your application accepts includes the actual limit**. This tells the library that a zero really does mean unlimited devices. Set this in your application and pass the same `options` to `Key::Activate` and `devolens::load_configured_license`.
 
 ```cpp
-cl::LicenseOptions options;
+devolens::LicenseOptions options;
 options.public_key = publicKey;
 options.trust_zero_machine_limit = true;
 auto license = Key::Activate(error, token, options, productId, key, machineCode);
 if (error || !license) { return 1; }
 ```
 
-If you're using `basic_Cryptolens`, the corresponding setting is `sdk.trust_zero_machine_limit = true`.
+If you're using `devolens::Client`, the corresponding setting is `sdk.trust_zero_machine_limit = true`.
 
 If you always want to check that the machine is registered, set `options.require_machine_match = true` or `sdk.require_machine_match = true`. This takes precedence over `trust_zero_machine_limit`.
 
@@ -196,10 +186,10 @@ If you're unsure, supply the machine code anyway. The server may register an emp
 
 Which public key should you use if your customer runs a License Server on their own network?
 
-If the License Server manages the assignments, use its **response public key**. Replace `https://licenses.internal` with the address of the server. Pass the same `options` to `Key::Activate` and `cl::load_configured_license`.
+If the License Server manages the assignments, use its **response public key**. Replace `https://licenses.internal` with the address of the server. Pass the same `options` to `Key::Activate` and `devolens::load_configured_license`.
 
 ```cpp
-cl::LicenseOptions options;
+devolens::LicenseOptions options;
 options.server_url = "https://licenses.internal";
 options.public_key = "YOUR_LICENSE_SERVER_RESPONSE_PUBLIC_KEY";
 options.require_machine_match = true;
@@ -213,20 +203,20 @@ If the server simply forwards a response signed by Devolens, use your publisher 
 
 ### Custom HTTP Requests
 
-If you already have a request handler, pass it to `Key::Activate` just after `error`. For example, you can create `transport` by passing `error` to `cl::RequestHandler_WinHTTP` on Windows or `cl::RequestHandler_curl` on Unix.
+If you already have a request handler, pass it to `Key::Activate` just after `error`. The platform handlers are available through `<devolens/Client.hpp>`. For example, you can create `transport` by passing `error` to `devolens::RequestHandler_WinHTTP` on Windows or `devolens::RequestHandler_curl` on Unix.
 
 You can also use `activate_configured` to save the complete signed response in `saved`.
 
 ```cpp
 std::string saved;
-auto license = cl::activate_configured(
+auto license = devolens::activate_configured(
     error, transport, options, token, productId, key, machineCode, 0, &saved);
 if (error || !license) { return 1; }
 ```
 
 For a floating license, replace `0` with the number of seconds you'd like to reserve the seat for. When loading the file, pass the same value after `machineCode`. Please check for errors before saving the response. If the call fails, `saved` still contains its previous value.
 
-To retrieve the license without activating it, call `cl::get_key_configured(error, transport, options, token, productId, key)`.
+To retrieve the license without activating it, call `devolens::get_key_configured(error, transport, options, token, productId, key)`.
 
 ## License and Data Object IDs
 
