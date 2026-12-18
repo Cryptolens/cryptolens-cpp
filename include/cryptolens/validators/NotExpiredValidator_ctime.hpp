@@ -22,7 +22,7 @@ public:
     std::uint64_t expires = env.get_license_key_information().get_expires();
 
     auto current = std::time(NULL);
-    if (current < 0 || expires < (std::uint64_t)current) {
+    if (current == std::time_t(-1) || expires <= static_cast<std::uint64_t>(current)) {
       using namespace errors;
       e.set(api::main(), Subsystem::Main, Main::KEY_EXPIRED);
     }

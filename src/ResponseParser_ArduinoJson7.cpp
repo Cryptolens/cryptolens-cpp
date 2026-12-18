@@ -42,10 +42,14 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   if (!j.is<JsonObject>()) { e.set(api::main(), errors::Subsystem::Json); return nullopt; }
 
-  // IDs and the machine limit are stored as int. Never narrow a larger value
-  // into a different product ID or a zero (unlimited) machine limit.
+  // Only GlobalId and data object IDs use the API's 64-bit identifier type.
+  // Never narrow a product ID or wrap a machine limit to zero (unlimited).
   auto nonnegative_int = [](JsonVariantConst value) {
     return value.is<int>() && value.as<int>() >= 0;
+  };
+
+  auto nonnegative_id64 = [](JsonVariantConst value) {
+    return value.is<std::int64_t>() && value.as<std::int64_t>() >= 0;
   };
 
   bool mandatory_missing =
@@ -71,7 +75,7 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
   optional<int>                         id;
   optional<std::string>                 key;
   optional<std::string>                 notes;
-  optional<int>                         global_id;
+  optional<std::int64_t>                global_id;
   optional<Customer>                    customer;
   optional<std::vector<ActivationData>> activated_machines;
   optional<int>                         maxnoofmachines;
@@ -93,8 +97,8 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
     notes = std::move(x);
   }
 
-  if (nonnegative_int(j["GlobalId"])) {
-    global_id = j["GlobalId"].as<int>();
+  if (nonnegative_id64(j["GlobalId"])) {
+    global_id = j["GlobalId"].as<std::int64_t>();
   }
 
   if (j["Customer"].is<JsonObject>()) {
@@ -167,15 +171,15 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
       JsonObject dataobject = x.as<JsonObject>();
 
-      if (  nonnegative_int(dataobject["Id"])
+      if (  nonnegative_id64(dataobject["Id"])
          && dataobject["Name"].is<const char*>() && dataobject["Name"].as<const char*>() != NULL
          && dataobject["StringValue"].is<const char*>() && dataobject["StringValue"].as<const char*>() != NULL
          && dataobject["IntValue"].is<int>()
          )
       {
-        v.emplace_back( dataobject["Id"].as<int>()
-                      , dataobject["Name"].as<const char*>()
-                      , dataobject["StringValue"].as<const char*>()
+        v.emplace_back( dataobject["Id"].as<std::int64_t>()
+                      , dataobject["Name"].as<std::string>()
+                      , dataobject["StringValue"].as<std::string>()
                       , dataobject["IntValue"].as<int>()
                       );
       } else {

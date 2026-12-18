@@ -23,7 +23,8 @@ void expect(bool condition, char const* message)
   }
 }
 
-std::string license_json(std::string const& f5_member)
+std::string license_json(std::string const& f5_member,
+                         std::string const& objects = R"([{"Id":1,"Name":"quota","StringValue":"","IntValue":-9}])")
 {
   return std::string(
       "{"
@@ -42,13 +43,7 @@ std::string license_json(std::string const& f5_member)
     + "\"F6\":false,"
       "\"F7\":false,"
       "\"F8\":false,"
-      "\"DataObjects\":[{"
-        "\"Id\":1,"
-        "\"Name\":\"quota\","
-        "\"StringValue\":\"\","
-        "\"IntValue\":-9"
-      "}]"
-      "}";
+      "\"DataObjects\":" + objects + "}";
 }
 
 void check_machine_registration()
@@ -135,12 +130,57 @@ void check_signed_identifiers()
          "The signed key must retain its entire value.");
   expect(license && !license->get_id() && !license->get_global_id(),
          "Out-of-range IDs must not turn into other IDs.");
+  expect(license && license->get_global_id64() && *license->get_global_id64() == 4294967298LL,
+         "Keep the full global ID when the legacy accessor cannot represent it.");
 
   const std::string product = R"("ProductId":1)";
   data.replace(data.find(product), product.size(), R"("ProductId":4294967297)");
   error.reset();
   expect(!parser.make_license_key_information_unsafe(error, data) && error,
          "Reject a product ID that would wrap to another product.");
+}
+
+void check_id_ranges()
+{
+  cryptolens::Error error;
+  cryptolens::ResponseParser_ArduinoJson7 parser(error);
+  auto data = license_json(R"("F5":true,"GlobalId":2147483647,)",
+      R"([{"Id":9223372036854775807,"Name":"extra","StringValue":"x","IntValue":1},)"
+      R"({"Id":2147483647,"Name":"quota","StringValue":"","IntValue":-9}])");
+  auto license = parser.make_license_key_information_unsafe(error, data);
+  expect(license && !error && license->get_global_id() && license->get_global_id64() &&
+         *license->get_global_id() == 2147483647 && *license->get_global_id64() == 2147483647,
+         "Both global ID accessors agree on a value that fits in int.");
+  if (!license) { return; }
+  const auto& objects = license->get_data_objects();
+  expect(objects && objects->size() == 2, "A large data object ID must not hide other objects.");
+  if (!objects || objects->size() != 2) { return; }
+  expect(objects->front().get_id64() == INT64_MAX && objects->front().get_id() == -1,
+         "The full ID is available without narrowing the legacy ID.");
+  expect(objects->back().get_id() == 2147483647 && objects->back().get_id64() == 2147483647,
+         "Both data object ID accessors agree on a value that fits in int.");
+
+  auto hidden = parser.make_license_key_information_unsafe(error,
+      license_json(R"("F5":true,"GlobalId":-1,)"));
+  expect(hidden && !error && !hidden->get_global_id() && !hidden->get_global_id64(),
+         "A restricted global ID must remain absent.");
+}
+
+void check_expiration_boundary()
+{
+  cryptolens::Error error;
+  cryptolens::ResponseParser_ArduinoJson7 parser(error);
+  auto license = parser.make_license_key_information_unsafe(error, license_json(R"("F5":true,)"));
+  expect(license && !error, "Parse the license for the expiry boundary test.");
+  if (!license) { return; }
+
+  const auto expires = license->get_expires();
+  expect(!license->check().has_expired(expires - 1) && license->check().has_not_expired(expires - 1),
+         "Valid immediately before expiry.");
+  expect(license->check().has_expired(expires) && !license->check().has_not_expired(expires),
+         "Expired at the signed timestamp.");
+  expect(license->check().has_expired(expires + 1) && !license->check().has_not_expired(expires + 1),
+         "Expired immediately after expiry.");
 }
 
 void check_timestamps_and_friendly_names()
@@ -233,6 +273,8 @@ int main()
 #endif
   check_machine_registration();
   check_signed_identifiers();
+  check_id_ranges();
+  check_expiration_boundary();
   check_timestamps_and_friendly_names();
   signed_integer_values_are_preserved();
   invalid_f5_is_rejected("", "A missing F5 field should be rejected.");

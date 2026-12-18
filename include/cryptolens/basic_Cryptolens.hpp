@@ -290,11 +290,11 @@ public:
     // The handle's configured ActivateValidator controls license expiry.
     signing_->check_expiry = false;
   }
+#endif
 
   // Verify a saved activation against the expected identity and the current device.
   optional<LicenseKey> make_license_key(basic_Error& e, std::string const& saved,
       int product_id, std::string const& key, int floating_time_interval = 0);
-#endif
 
   optional<LicenseKey>
   activate
@@ -1143,7 +1143,6 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error & e, std::string c
   return LicenseKey(std::move(*license_key_information), std::move(*raw_license_key));
 }
 
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
 template<typename Configuration>
 optional<LicenseKey>
 basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string const& saved,
@@ -1159,10 +1158,14 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string co
     return nullopt;
   }
 
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
   auto license = signing_
       ? latest::load_configured_license(e, signing_options(), saved, product_id, key,
                                         machine, floating_time_interval)
       : make_license_key(e, saved);
+#else
+  auto license = make_license_key(e, saved);
+#endif
   if (e || !license) { return nullopt; }
 
   // The legacy online validator permits restricted tokens that hide the key.
@@ -1186,7 +1189,6 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string co
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_MAKE_LICENSE_KEY); return nullopt; }
   return license;
 }
-#endif
 
 namespace internal {
 

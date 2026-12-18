@@ -146,6 +146,14 @@ with the ML-DSA build option off. If upgrading to `set_public_key`, replace thos
 setup calls and keep using the same activation methods. Keep your RSA key to verify
 older RSA files. The SDK never falls back to another key automatically.
 
+### License and data object IDs
+
+Use `license->get_global_id64()` for the optional global license ID and
+`object.get_id64()` for data object IDs. Both preserve the full 64-bit value.
+For an ID larger than `INT_MAX`, the existing `get_global_id()` returns an empty
+optional and `DataObject::get_id()` returns `-1`. The data object remains available
+for feature checks. Rebuild the library and application together when upgrading.
+
 ## Example projects
 
 [This repository](https://github.com/Cryptolens/cryptolens-cpp) contains some example projects using the library in the `examples/` directory. The directory contains examples for Unix and Windows. The Unix example projects use CMake as the build system and depend on OpenSSL and libcurl. The Windows example projects are built using Visual Studio and depend on WinHTTP and CryptoAPI. The rest of this section contains instructions for how to build the example projects.
@@ -294,7 +302,9 @@ After the `activate` call we check if an error occurred by converting `e` to boo
 occured this returns true. If an error occurs, the optional containing the `LicenseKey` object
 will be empty, and dereferencing it will result in undefined behaviour.
 
-If no error occurs we can inspect the `LicenseKey` object for information as follows
+The license expires at the signed `Expires` timestamp, in Unix seconds.
+The default configurations check this automatically during activation and checked
+offline loading. When using `IgnoreExpires`, check the time before enabling features.
 
 ```cpp
 // Include <ctime> for std::time.
@@ -452,82 +462,61 @@ Note we recommend using these values only for debugging purpuses, and do not rec
 
 ## Offline activation
 
-One way to support activation while offline is to initially make one activation request
-while connected to the internet and then saving this response. By then reading the saved
-response and performing the cryptographic checks it is not necessary to make another
-request to the Web API in the future. Thus we can proceed as during online activation
-but save the response as a string:
+Use the same trusted settings for activation and for offline use. The following
+examples work with the default RSA build. Use a configuration that checks expiry
+and replace the sample device ID with the ID of the current machine.
 
 ```cpp
 cryptolens::Error e;
 Cryptolens cryptolens_handle(e);
-
-cryptolens_handle.signature_verifier.set_modulus_base64(e, "ABCDEFGHI1234");
-cryptolens_handle.signature_verifier.set_exponent_base64(e, "ABCD");
-
-// When using MachineCodeComputer_static, supply the current device ID.
+cryptolens_handle.signature_verifier.set_modulus_base64(e, "YOUR_RSA_MODULUS");
+cryptolens_handle.signature_verifier.set_exponent_base64(e, "AQAB");
 cryptolens_handle.machine_code_computer.set_machine_code(e, "YOUR_MACHINE_CODE");
 
-cryptolens::optional<cryptolens::LicenseKey> license_key =
-  cryptolens_handle.activate
-    ( e, // Object used for reporting if an error occured
-      "WyI0NjUiLCJBWTBGTlQwZm9WV0FyVnZzMEV1Mm9LOHJmRDZ1SjF0Vk52WTU0VzB2Il0=", // Cryptolens Access Token
-      3646, // Product id
-      "MPDWY-PQAOW-FKSCH-SGAAU" // License Key
-    );
-if (e) { handle_error(e); return 1; }
+const int product_id = 3646;
+const std::string key = "YOUR_LICENSE_KEY";
+auto license_key = cryptolens_handle.activate(e, "YOUR_ACCESS_TOKEN", product_id, key);
+if (e || !license_key) { return 1; }
 
-std::string s = license_key->to_string();
+std::string saved = license_key->to_string();
+// Save the complete string to a file.
 ```
 
-The string `s` can now be saved to a file or similar, in an application dependent manner. In order
-to check the license later when offline, load the string `s` and recover the license key as follows:
+On startup, initialize the handle as above, read `saved` from the file and supply the
+expected product ID and key from your application. No network request is needed.
 
 ```cpp
-cryptolens::Error e;
-Cryptolens cryptolens_handle(e);
-
-cryptolens_handle.signature_verifier.set_modulus_base64(e, "ABCDEFGHI1234");
-cryptolens_handle.signature_verifier.set_exponent_base64(e, "ABCD");
-
-cryptolens::optional<cryptolens::LicenseKey> license_key =
-  cryptolens_handle.make_license_key(e, s);
-if (e) { handle_error(e); return 1; }
+auto license_key = cryptolens_handle.make_license_key(e, saved, product_id, key);
+if (e || !license_key) { return 1; }
+if (license_key->check().has_feature(1)) {
+    // Enable feature 1.
+}
 ```
 
-`make_license_key` verifies the signature and parses the license. Check the expected
-product, license key, block status, expiry and device before granting access. For a
-floating seat, check `license_key->check().is_on_right_machine("floating:" + machine_code)`
-with the current device's `std::string` ID. The signed lease must still be valid.
-
-A full working version of the code above can be found as _example_offline.cpp_ among the examples.
+The checked overload verifies the signature, product, key, block status, expiry and
+device. For floating licenses, pass the original lease interval as the last argument.
+A seat without a signed expiry needs a fresh activation. See the
+[RSA machine limit guidance](#changing-a-license-to-unlimited-devices) for unlimited
+licenses. The two-argument overload is for signature verification and inspection only.
 
 ## HTTPS requests outside the library
 
-In some cases it may be needlessly complex to have the Cryptolens library be responsible
-for initiating the HTTPS request to the Web API, instead it might be easier to have some
-other part of the application that does the HTTPS request, and then only use this library
-for making sure that the cryptographic signatures are valid. This can be accomplished
-by using `make_license_key()` as follows
+If another component makes the activation request, pass its complete signed response
+to the same checked overload. The response may also be transferred to an offline
+device. Configure the trusted public key and current device ID independently.
 
 ```cpp
-std::string web_api_response; // Some other part of the code creates and populates this object
-
-cryptolens::Error e;
-Cryptolens cryptolens_handle(e);
-
-cryptolens_handle.signature_verifier.set_modulus_base64(e, "ABCDEFGHI1234");
-cryptolens_handle.signature_verifier.set_exponent_base64(e, "ABCD");
-
-cryptolens::optional<cryptolens::LicenseKey> license_key =
-  cryptolens_handle.make_license_key(e, web_api_response);
-if (e) { handle_error(e); return 1; }
+auto license_key = cryptolens_handle.make_license_key(e, web_api_response, product_id, key);
+if (e || !license_key) { return 1; }
 ```
 
-This code is also applicable to the case where one wants a completly air-gapped offline activation.
-In this case the `web_api_response` string would be prepared and delivered one for example an USB
-thumb drive, and the application then reads this response from the device and stores it in
-the `web_api_response` string.
+The Unix and Windows offline examples save a verified activation. Their external
+response examples read a signed response or saved activation from standard input.
+You can test the two examples together using the same license and device settings.
+
+```sh
+example_external < saved-license.txt
+```
 
 ## License Server and custom requests
 

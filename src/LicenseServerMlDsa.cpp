@@ -133,7 +133,7 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
     return false;
   }
   if (options.check_expiry && (now == std::time_t(-1) ||
-      license["Expires"].as<std::uint64_t>() < static_cast<std::uint64_t>(now))) {
+      license["Expires"].as<std::uint64_t>() <= static_cast<std::uint64_t>(now))) {
     error.set(api::main(), Subsystem::Main, Main::KEY_EXPIRED);
     return false;
   }

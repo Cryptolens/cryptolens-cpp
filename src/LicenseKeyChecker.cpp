@@ -152,7 +152,7 @@ LicenseKeyChecker::has_expired(std::uint64_t now)
 LicenseKeyChecker&
 LicenseKeyChecker::has_not_expired(std::uint64_t now)
 {
-  if (key_->get_expires() < now) {
+  if (key_->get_expires() <= now) {
     status_ = false;
   }
 

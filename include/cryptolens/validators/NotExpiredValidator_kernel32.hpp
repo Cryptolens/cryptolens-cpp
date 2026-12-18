@@ -22,7 +22,7 @@ public:
   void validate(basic_Error & e, Env & env) {
     std::uint64_t expires = env.get_license_key_information().get_expires();
 
-    if (expires < get_current_()) {
+    if (expires <= get_current_()) {
       using namespace errors;
       e.set(api::main(), Subsystem::Main, Main::KEY_EXPIRED);
     }

@@ -213,6 +213,12 @@ LicenseKey::get_global_id() const
   return info_.get_global_id();
 }
 
+optional<std::int64_t> const&
+LicenseKey::get_global_id64() const
+{
+  return info_.get_global_id64();
+}
+
 /**
  * Returns the customer object assigned to the license key
  */

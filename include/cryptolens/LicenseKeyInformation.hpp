@@ -60,6 +60,7 @@ private:
   optional<std::string>                 key_;
   optional<std::string>                 notes_;
   optional<int>                         global_id_;
+  optional<std::int64_t>                global_id64_;
   optional<Customer>                    customer_;
   optional<std::vector<ActivationData>> activated_machines_;
   optional<int>                         maxnoofmachines_;
@@ -87,7 +88,7 @@ public:
     optional<int>                         id,
     optional<std::string>                 key,
     optional<std::string>                 notes,
-    optional<int>                         global_id,
+    optional<std::int64_t>                global_id,
     optional<Customer>                    customer,
     optional<std::vector<ActivationData>> activated_machines,
     optional<int>                         maxnoofmachines,
@@ -126,7 +127,9 @@ public:
   optional<int>                         const& get_id() const;
   optional<std::string>                 const& get_key() const;
   optional<std::string>                 const& get_notes() const;
+  // The legacy getter is empty when the signed ID does not fit in int.
   optional<int>                         const& get_global_id() const;
+  optional<std::int64_t>                const& get_global_id64() const;
   optional<Customer>                    const& get_customer() const;
   optional<std::vector<ActivationData>> const& get_activated_machines() const;
   optional<int>                         const& get_maxnoofmachines() const;

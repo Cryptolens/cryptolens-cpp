@@ -333,7 +333,10 @@ void exercise_public_key()
   auto& http = sdk.request_handler;
   sdk.machine_code_computer.set_machine_code(error, "Device");
   const auto fields = key_fields + R"("Expires":4102444800,"MaxNoOfMachines":1,)";
-  const auto locked = fields + R"("Block":false,"ActivatedMachines":[{"Mid":"Device","Time":1}]})";
+  const auto locked = fields + R"("Block":false,"ActivatedMachines":[{"Mid":"Device","Time":1}],)"
+      R"("GlobalId":4294967299,"DataObjects":[)"
+      R"({"Id":4294967300,"Name":"large","StringValue":"test","IntValue":1},)"
+      R"({"Id":7,"Name":"cryptolens_features","StringValue":"[\"reports\"]","IntValue":0}]})";
   std::string previous;
 
   for (auto signer : {&rsa, &ml}) {
@@ -347,6 +350,12 @@ void exercise_public_key()
     require(http.fields == "13" && http.friendly_name == "Laptop" &&
             (signer->ml ? http.format == "MLDsaV1" && http.model_version.empty()
                         : http.format.empty() && http.model_version == "3"), "Activation request format");
+    require(license->get_global_id64() && *license->get_global_id64() == 4294967299LL &&
+            !license->get_global_id() && license->get_data_objects() &&
+            license->get_data_objects()->size() == 2 &&
+            license->get_data_objects()->front().get_id64() == 4294967300LL &&
+            sdk.license_key_has_template_feature(error, *license, "reports") && !error,
+            "A signed 64-bit ID must not disable template features");
     auto saved = license->to_string();
     require(signer->ml ? saved == http.response : saved.find("v20180502-") == 0, "Saved license format");
     if (!signer->ml) {
@@ -364,8 +373,11 @@ void exercise_public_key()
     auto restored = sdk.make_license_key(error, saved);
     require(restored && !error && restored->to_string() == saved && restored->get_f1(),
             "Original offline workflow");
-    require(sdk.make_license_key(error, saved, 42, "ABC") && !error && http.calls == calls,
-            "Checked offline workflow");
+    auto offline = sdk.make_license_key(error, saved, 42, "ABC");
+    require(offline && !error && http.calls == calls &&
+            offline->get_global_id64() && *offline->get_global_id64() == 4294967299LL &&
+            sdk.license_key_has_template_feature(error, *offline, "reports") && !error,
+            "Checked offline workflow preserves IDs and template features");
     require(!sdk.make_license_key(error, saved, 43, "ABC") && error, "Offline product mismatch");
     error.reset(api);
     require(!sdk.make_license_key(error, saved, 42, "other") && error, "Offline key mismatch");
