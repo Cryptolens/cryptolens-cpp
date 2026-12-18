@@ -157,7 +157,9 @@ With **ML-DSA-44**, yes. A zero in `MaxNoOfMachines` means unlimited devices. If
 
 With **RSA**, you can also get a zero if the access token hides the limit. In that case, the customer might still be limited to two computers.
 
-By default, the library handles this as follows.
+If you've set the limit to zero and use the [original RSA setup](docs/legacy-rsa.md#unlimited-devices), your customer can still activate the third computer online without any code changes.
+
+With `Key::Activate` or `sdk.set_public_key`, the default RSA checks work as follows.
 
 - **Online** - A zero with an empty list of machines passes the machine check. If the two old registrations are still there, the library looks for the current machine.
 - **Offline** - The library looks for the current machine even if the list is empty. This is why an unlimited RSA license can work online and fail offline.

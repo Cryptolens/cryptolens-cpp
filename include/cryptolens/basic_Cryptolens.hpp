@@ -430,6 +430,16 @@ private:
                                  : internal::valid_legacy_machine_code(machine_code);
   }
 
+  bool trust_zero_for_activation() const
+  {
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+    if (signing_) { return trusted_machine_limit(); }
+#endif
+    // Legacy RSA treats zero as unlimited after a successful online activation,
+    // even if the license still lists devices registered under an earlier limit.
+    return true;
+  }
+
   bool trusted_machine_limit() const
   {
 #ifdef CRYPTOLENS_ENABLE_ML_DSA
@@ -549,7 +559,7 @@ basic_Cryptolens<Configuration>::activate
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, false, trusted_machine_limit(), require_machine_match);
+                                            fields_to_return, false, trust_zero_for_activation(), require_machine_match);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
@@ -685,7 +695,7 @@ basic_Cryptolens<Configuration>::activate_floating
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, true, trusted_machine_limit(), require_machine_match);
+                                            fields_to_return, true, trust_zero_for_activation(), require_machine_match);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 

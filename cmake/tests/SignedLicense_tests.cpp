@@ -264,6 +264,32 @@ void exercise_legacy_rsa()
           "The legacy RSA verifier cannot infer registration from a hidden list");
   error.reset(api);
 
+  // The publisher removed a two-device limit. The current device is a third one.
+  const auto old_devices = R"("Block":false,"ActivatedMachines":[{"Mid":"A","Time":1},{"Mid":"B","Time":2}]})";
+  http.response = signer.sign(fields + R"("MaxNoOfMachines":0,)" + old_devices);
+  auto third = sdk.activate(error, "token", 42, "abc");
+  require(third && !error, "Legacy RSA allows a new device after removing the limit");
+  require(sdk.activate_floating(error, "token", 42, "abc", 120) && !error,
+          "Old registrations do not block unlimited legacy floating activation");
+  require(!sdk.make_license_key(error, third->to_string(), 42, "abc") && error,
+          "Legacy online compatibility does not grant offline access");
+  error.reset(api);
+
+  sdk.require_machine_match = true;
+  require(!sdk.activate(error, "token", 42, "abc") && error,
+          "An explicit match still takes priority over a zero limit");
+  error.reset(api);
+  sdk.require_machine_match = false;
+
+  http.response = signer.sign(fields + R"("MaxNoOfMachines":2,)" + old_devices);
+  require(!sdk.activate(error, "token", 42, "abc") && error, "A positive limit still requires registration");
+  error.reset(api);
+  http.response = signer.sign(fields +
+      R"("Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":1}]})");
+  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error,
+          "A zero limit cannot extend an expired floating lease");
+  error.reset(api);
+
   const auto registration = R"("Block":false,"ActivatedMachines":[{"Mid":"Device","Time":1}]})";
   auto hidden = prefix;
   const std::string visible_key = R"("AbC")";
@@ -441,6 +467,11 @@ void exercise_public_key()
       require(checked && !error, "An explicit ML-DSA zero is authoritative");
     } else {
       require(!checked && error, "An ambiguous RSA GetKey response is not proof of activation");
+      error.reset(api);
+      http.response = signer->sign(key_fields +
+          R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Other","Time":1}]})");
+      require(!sdk.activate(error, "token", 42, "abc") && error,
+              "RSA configured with set_public_key still checks old registrations by default");
       error.reset(api);
     }
     sdk.trust_zero_machine_limit = true;

@@ -124,9 +124,11 @@ If activation works but you get `ACCESS_DENIED` when loading the file, check whe
 
 ### Unlimited Devices
 
-If you set **Maximum Number of Machines** to `0`, your customer can use the license on any number of devices. However, an RSA file can also contain `MaxNoOfMachines = 0` if the access token hides the actual limit. This is why the library looks for the current machine when loading the file, even if online activation succeeded and the list of machines is empty.
+Suppose a customer has activated a license on two computers. You then set **Maximum Number of Machines** to `0`. With the original RSA setup, the customer can activate a third computer online even if the first two are still listed. You don't need to change your code.
 
-If you're sure that **all the RSA files you accept show the actual limit**, you can set `sdk.trust_zero_machine_limit = true` in your application before activating or loading a license. This also covers licenses that still list machines registered before you changed the limit to zero.
+An RSA file can also contain `MaxNoOfMachines = 0` when the access token hides the actual limit. That's why `sdk.make_license_key(error, saved, productId, key)` still looks for the current machine by default.
+
+If you're sure that **all the RSA files you accept show the actual limit**, you can set `sdk.trust_zero_machine_limit = true` before loading the file.
 
 If you always want to check that the device is registered, use `sdk.require_machine_match = true`.
 
