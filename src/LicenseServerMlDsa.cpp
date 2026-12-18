@@ -115,7 +115,8 @@ optional<RawLicenseKey> fail(basic_Error& error, int subsystem, int reason = 0)
 }
 
 bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
-                      std::string const& machine_code, bool floating, LicenseOptions const& options)
+                      std::string const& machine_code, bool floating, LicenseOptions const& options,
+                      v20190401::internal::ActivationSource source)
 {
   using namespace errors;
   if (!license["Block"].is<bool>()) {
@@ -168,13 +169,12 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
     }
 
     auto mid = machine["Mid"].as<std::string>();
-    bool seat = v20190401::internal::is_floating_machine(mid);
-    // A previous floating seat can outlive a change to unlimited devices.
-    // Only a floating request or a direct seat match depends on its lease.
-    if (!trust_limit || (seat && (floating || mid == expected))) { unlimited = false; }
+    if (!trust_limit || v20190401::internal::requires_lease_check(mid, machine_code, floating, source)) {
+      unlimited = false;
+    }
     // A blank historical registration is never evidence of a device match.
     if (machine_code.empty() || mid != expected) { continue; }
-    if (!seat) { return true; }
+    if (!v20190401::internal::is_floating_machine(mid)) { return true; }
 
     auto lease = machine["FloatingExpires"];
     if (now != std::time_t(-1) && lease.is<std::uint64_t>() &&
@@ -215,7 +215,8 @@ optional<LicenseSignatureAlgorithm> detail::select_algorithm(basic_Error& error,
 
 optional<RawLicenseKey> detail::SignedLicenseReader::read(basic_Error& error,
     std::string const& response_json, LicenseOptions const& options, int product_id,
-    std::string const* license_key, std::string const* machine_code, bool floating)
+    std::string const* license_key, std::string const* machine_code, bool floating,
+    v20190401::internal::ActivationSource source)
 {
   using namespace errors;
   if (error) { return nullopt; }
@@ -311,7 +312,7 @@ optional<RawLicenseKey> detail::SignedLicenseReader::read(basic_Error& error,
       return fail(error, Subsystem::Main, Main::UNKNOWN_SERVER_REPLY);
     }
   }
-  if (machine_code && !valid_activation(error, license, *machine_code, floating, options)) {
+  if (machine_code && !valid_activation(error, license, *machine_code, floating, options, source)) {
     return nullopt;
   }
 

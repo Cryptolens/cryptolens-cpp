@@ -18,6 +18,20 @@ inline bool is_floating_machine(std::string const& mid)
   return mid.find("floating:") == 0 || mid.find("floating-overdraft:") == 0;
 }
 
+enum class ActivationSource { Hosted, CustomServer, Offline };
+
+// After a publisher removes the limit, hosted Activate can still list leases
+// for other devices. A saved file or a local server must still prove a seat.
+inline bool requires_lease_check(std::string const& mid, std::string const& machine_code,
+                                 bool floating, ActivationSource source)
+{
+  if (!is_floating_machine(mid)) { return false; }
+  if (!floating) { return mid == machine_code; }
+  // Both floating prefixes end at the first colon. Keep the entire device ID.
+  return source != ActivationSource::Hosted ||
+         mid.compare(mid.find(':') + 1, std::string::npos, machine_code) == 0;
+}
+
 } // namespace internal
 
 // An immutable class representing an activated machine

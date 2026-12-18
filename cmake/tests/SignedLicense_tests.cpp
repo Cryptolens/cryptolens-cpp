@@ -1,349 +1,18 @@
 #include <devolens/Key.hpp>
 #include <cryptolens/Key.hpp>
-#include <openssl/evp.h>
-#include <openssl/x509.h>
-#include <openssl/bn.h>
-
-#ifdef CRYPTOLENS_TEST_NATIVE_RSA
-#include <devolens/Client.hpp>
-#include <cryptolens/core.hpp>
-#include <cryptolens/MachineCodeComputer_static.hpp>
-#ifdef _WIN32
-#include <cryptolens/Configuration_Windows.hpp>
-#else
-#include <cryptolens/Configuration_Unix.hpp>
-#endif
-#endif
+#include "OpenSslTestSigner.hpp"
 
 #include <iostream>
-#include <memory>
-#include <stdexcept>
-#include <string>
 #include <type_traits>
-#include <vector>
-
-namespace cl = cryptolens_io::latest;
+#ifdef CRYPTOLENS_TEST_NATIVE_RSA
+#include <devolens/Client.hpp>
+#endif
 
 namespace {
 
-void require(bool ok, const char* message)
-{
-  if (!ok) { throw std::runtime_error(message); }
-}
-
-std::string base64(const unsigned char* data, std::size_t length)
-{
-  std::vector<unsigned char> buffer(4 * ((length + 2) / 3) + 1);
-  int size = EVP_EncodeBlock(buffer.data(), data, static_cast<int>(length));
-  require(size > 0, "Base64 encoding failed");
-  return std::string(reinterpret_cast<const char*>(buffer.data()), size);
-}
-
-// Generate a disposable signer so the tests need neither live credentials nor a clock fixture.
-struct Signer {
-  bool ml;
-  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key;
-  std::string compact, pem, key_id;
-
-  explicit Signer(bool ml_dsa) : ml(ml_dsa), key(nullptr, EVP_PKEY_free)
-  {
-    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> generator(
-        EVP_PKEY_CTX_new_from_name(nullptr, ml ? "ML-DSA-44" : "RSA", nullptr), EVP_PKEY_CTX_free);
-    EVP_PKEY* generated = nullptr;
-    require(generator && EVP_PKEY_keygen_init(generator.get()) == 1 &&
-            EVP_PKEY_generate(generator.get(), &generated) == 1, "Key generation failed");
-    key.reset(generated);
-
-    int size = i2d_PUBKEY(key.get(), nullptr);
-    require(size > 0, "Missing public key");
-    std::vector<unsigned char> der(size);
-    auto out = der.data();
-    require(i2d_PUBKEY(key.get(), &out) == size, "Public key encoding failed");
-    compact = base64(der.data(), der.size());
-    pem = "-----BEGIN PUBLIC KEY-----\n";
-    for (std::size_t i = 0; i < compact.size(); i += 64) { pem += compact.substr(i, 64) + "\n"; }
-    pem += "-----END PUBLIC KEY-----\n";
-
-    unsigned char digest[32];
-    unsigned int length = 0;
-    require(EVP_Digest(der.data(), der.size(), digest, &length, EVP_sha256(), nullptr) == 1 &&
-            length == sizeof(digest), "Digest failed");
-    for (auto byte : digest) {
-      key_id += "0123456789abcdef"[byte >> 4];
-      key_id += "0123456789abcdef"[byte & 15];
-    }
-  }
-
-  std::string sign(std::string const& license, bool corrupt = false) const
-  {
-    std::string payload = ml ? "{\"format\":\"MLDsaV1\",\"algorithm\":\"ML-DSA-44\",\"keyId\":\""
-        + key_id + "\",\"license\":" + license + "}" : license;
-    auto bytes = reinterpret_cast<const unsigned char*>(payload.data());
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    require(ctx && EVP_DigestSignInit(ctx.get(), nullptr, ml ? nullptr : EVP_sha256(),
-                                     nullptr, key.get()) == 1, "Signing initialization failed");
-    std::size_t length = 0;
-    require(EVP_DigestSign(ctx.get(), nullptr, &length, bytes, payload.size()) == 1 && length > 0,
-            "Missing signature length");
-    std::vector<unsigned char> signature(length);
-    require(EVP_DigestSign(ctx.get(), signature.data(), &length, bytes, payload.size()) == 1,
-            "Signing failed");
-    if (corrupt) { signature[0] ^= 1; }
-    std::string field = ml ? "signedPayload" : "licenseKey";
-    return "{\"result\":0,\"" + field + "\":\"" + base64(bytes, payload.size()) +
-        "\",\"signature\":\"" + base64(signature.data(), length) + "\"}";
-  }
-};
-
-struct Transport {
-  Transport() = default;
-  explicit Transport(cl::basic_Error&) {}
-  std::string response;
-  int calls = 0;
-  bool offline = false;
-  std::string model_version, format, fields, friendly_name, interval;
-  std::string token, product_id, license_key, machine_code;
-  std::string endpoint;
-  bool sent_empty_code = false;
-  struct Request {
-    Transport& parent;
-    Request& add_argument(cl::basic_Error&, const char* name, const char* value) {
-      if (std::string(name) == "token") { parent.token = value; }
-      if (std::string(name) == "ProductId") { parent.product_id = value; }
-      if (std::string(name) == "Key") { parent.license_key = value; }
-      if (std::string(name) == "LicenseFormat") { parent.format = value; }
-      if (std::string(name) == "FieldsToReturn") { parent.fields = value; }
-      if (std::string(name) == "FriendlyName") { parent.friendly_name = value; }
-      if (std::string(name) == "FloatingTimeInterval") { parent.interval = value; }
-      if (std::string(name) == "ModelVersion") { parent.model_version = value; }
-      if (std::string(name) == "MachineCode") {
-        parent.machine_code = value;
-        parent.sent_empty_code = parent.machine_code.empty();
-      }
-      return *this;
-    }
-    std::string make(cl::basic_Error& error) {
-      ++parent.calls;
-      if (parent.offline) {
-        error.set(cl::api::main(), cl::errors::Subsystem::RequestHandler);
-        return {};
-      }
-      return parent.response;
-    }
-  };
-  Request post_request(cl::basic_Error&, const char*, const char* path) {
-    endpoint = path;
-    sent_empty_code = false;
-    token.clear();
-    product_id.clear();
-    license_key.clear();
-    machine_code.clear();
-    model_version.clear();
-    format.clear();
-    fields.clear();
-    friendly_name.clear();
-    interval.clear();
-    return Request{*this};
-  }
-};
-
-const std::string key_fields = R"({"ProductId":42,"Key":"AbC","Created":1,"Period":1,"SignDate":1,)"
-    R"("TrialActivation":false,"ID":394,)"
-    R"("F1":true,"F2":false,"F3":false,"F4":false,"F5":false,"F6":false,"F7":false,"F8":false,)";
-
-const std::string unlimited_with_history = key_fields +
-    R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,)"
-    R"("ActivatedMachines":[{"Mid":"A","Time":1},{"Mid":"B","Time":2}]})";
-
 #ifdef CRYPTOLENS_TEST_NATIVE_RSA
-// Use the platform RSA verifier and the normal validators. Only the HTTP request is simulated.
-#ifdef _WIN32
-using NativeConfiguration = cl::Configuration_Windows_CheckExpires<cl::MachineCodeComputer_static>;
-#else
-using NativeConfiguration = cl::Configuration_Unix_CheckExpires<cl::MachineCodeComputer_static>;
-#endif
-
 static_assert(std::is_same<devolens::Client, cl::basic_Cryptolens<NativeConfiguration>>::value,
               "The Devolens client must use the existing platform configuration");
-
-struct LegacyConfiguration : NativeConfiguration {
-  using RequestHandler = Transport;
-};
-
-std::string rsa_modulus(Signer const& signer)
-{
-  BIGNUM* n = nullptr;
-  require(EVP_PKEY_get_bn_param(signer.key.get(), "n", &n) == 1, "Missing RSA modulus");
-  std::unique_ptr<BIGNUM, decltype(&BN_free)> modulus(n, BN_free);
-  std::vector<unsigned char> bytes(BN_num_bytes(n));
-  require(BN_bn2bin(n, bytes.data()) == static_cast<int>(bytes.size()), "RSA modulus encoding failed");
-
-  return base64(bytes.data(), bytes.size());
-}
-
-void exercise_legacy_rsa()
-{
-  Signer signer(false);
-  cl::basic_Error error;
-  cl::api::main api;
-  cl::basic_Cryptolens<LegacyConfiguration> sdk(error);
-  auto& http = sdk.request_handler;
-  sdk.signature_verifier.set_modulus_base64(error, rsa_modulus(signer));
-  require(!error, "Legacy RSA setup");
-
-  for (const auto& code : {std::string(" \t"), std::string("Device\0X", 8)}) {
-    error.reset(api);
-    sdk.machine_code_computer.set_machine_code(error, code);
-    require(!sdk.activate(error, "token", 42, "abc") && error, "Invalid legacy machine code");
-    error.reset(api);
-    require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error, "Invalid legacy floating ID");
-  }
-  error.reset(api);
-  sdk.machine_code_computer.set_machine_code(error, "Device");
-  require(!sdk.activate_floating(error, "token", 42, "abc", 0) && error && http.calls == 0,
-          "Invalid legacy activation must not register a device");
-
-  const auto fields = key_fields + R"("Expires":4102444800,)";
-  error.reset(api);
-  sdk.machine_code_computer.set_machine_code(error, "");
-  http.response = signer.sign(fields + R"("Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[]})");
-  auto unlimited = sdk.activate(error, "token", 42, "abc");
-  require(unlimited && !error && http.calls == 1 && http.endpoint == "/api/key/Activate" &&
-          http.sent_empty_code, "Unlimited legacy activation needs only Activate permission");
-  require(sdk.make_license_key(error, unlimited->to_string()) && !error, "Saved unlimited RSA license");
-  require(sdk.activate_raw(error, "token", 42, "abc") && !error, "Unlimited raw activation");
-  require(!sdk.make_license_key(error, unlimited->to_string(), 42, "abc") && error,
-          "Checked legacy RSA loading cannot infer unlimited access from a zero");
-  error.reset(api);
-  sdk.trust_zero_machine_limit = true;
-  require(sdk.make_license_key(error, unlimited->to_string(), 42, "abc") && !error,
-          "An explicitly trusted unlimited RSA file still works offline");
-  sdk.require_machine_match = true;
-  const auto calls_before_match = http.calls;
-  require(!sdk.activate(error, "token", 42, "abc") && error && http.calls == calls_before_match,
-          "Requiring a device rejects an empty legacy ID before activation");
-  error.reset(api);
-  sdk.machine_code_computer.set_machine_code(error, "Device");
-  require(!sdk.make_license_key(error, unlimited->to_string(), 42, "abc") && error,
-          "A required device overrides a trusted legacy limit");
-  error.reset(api);
-  sdk.machine_code_computer.set_machine_code(error, "");
-  sdk.require_machine_match = false;
-  sdk.trust_zero_machine_limit = false;
-
-  const std::string prefix = fields + R"("MaxNoOfMachines":1,)";
-  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"","Time":1}]})");
-  auto locked = sdk.activate(error, "token", 42, "abc");
-  require(locked && !error && http.sent_empty_code && locked->check().is_on_right_machine(""),
-          "A registered empty ID works for legacy node-locked activation");
-  auto saved_locked = sdk.make_license_key(error, locked->to_string());
-  require(saved_locked && !error && saved_locked->check().is_on_right_machine("") &&
-          !saved_locked->check().is_on_right_machine("Other"), "Saved legacy node lock");
-  require(sdk.activate_raw(error, "token", 42, "abc") && !error, "Legacy raw activation with an empty ID");
-
-  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":null,"Time":1},{"Mid":"Other","Time":2}]})");
-  require(!sdk.activate(error, "token", 42, "abc") && error, "An empty ID must have a matching registration");
-  error.reset(api);
-  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"floating:","Time":1,"FloatingExpires":4102444800}]})");
-  auto floating = sdk.activate_floating(error, "token", 42, "abc", 120);
-  require(floating && !error && http.sent_empty_code && http.model_version == "3" &&
-          floating->check().is_on_right_machine("floating:"), "Legacy floating activation with an empty ID");
-  auto saved_floating = sdk.make_license_key(error, floating->to_string());
-  require(saved_floating && !error && saved_floating->check().is_on_right_machine("floating:") &&
-          !saved_floating->check().is_on_right_machine(""), "Saved floating seat stays distinct from a node lock");
-
-  http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"floating:","Time":1,"FloatingExpires":1}]})");
-  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error, "An empty ID cannot extend a lease");
-  error.reset(api);
-  http.response = signer.sign(prefix + R"("Block":true,"ActivatedMachines":[{"Mid":"","Time":1}]})");
-  require(!sdk.activate(error, "token", 42, "abc") && error &&
-          error.get_reason(api) == cl::errors::Main::KEY_BLOCKED, "Blocked licenses stay blocked with empty IDs");
-
-  const std::string seat = R"("ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":4102444800}]})";
-  error.reset(api);
-  sdk.machine_code_computer.set_machine_code(error, "Device");
-  http.response = signer.sign(fields + R"("Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[null]})");
-  auto inspected = sdk.get_key(error, "token", 42, "abc");
-  require(inspected && !error && !sdk.make_license_key(error, inspected->to_string(), 42, "abc") && error,
-          "The legacy RSA verifier cannot infer registration from a hidden list");
-  error.reset(api);
-
-  // The publisher removed a two-device limit. The current device is a third one.
-  const auto old_devices = R"("Block":false,"ActivatedMachines":[{"Mid":"A","Time":1},{"Mid":"B","Time":2}]})";
-  http.response = signer.sign(unlimited_with_history);
-  auto third = sdk.activate(error, "token", 42, "abc");
-  require(third && !error, "Legacy RSA allows a new device after removing the limit");
-  require(sdk.activate_floating(error, "token", 42, "abc", 120) && !error,
-          "Old registrations do not block unlimited legacy floating activation");
-  require(!sdk.make_license_key(error, third->to_string(), 42, "abc") && error,
-          "Legacy online compatibility does not grant offline access");
-  error.reset(api);
-
-  sdk.require_machine_match = true;
-  require(!sdk.activate(error, "token", 42, "abc") && error,
-          "An explicit match still takes priority over a zero limit");
-  error.reset(api);
-  sdk.require_machine_match = false;
-
-  http.response = signer.sign(fields + R"("MaxNoOfMachines":2,)" + old_devices);
-  require(!sdk.activate(error, "token", 42, "abc") && error, "A positive limit still requires registration");
-  error.reset(api);
-  http.response = signer.sign(fields +
-      R"("Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":1}]})");
-  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error,
-          "A zero limit cannot extend an expired floating lease");
-  error.reset(api);
-
-  const auto registration = R"("Block":false,"ActivatedMachines":[{"Mid":"Device","Time":1}]})";
-  auto hidden = prefix;
-  const std::string visible_key = R"("AbC")";
-  hidden.replace(hidden.find(visible_key), visible_key.size(), "null");
-  http.response = signer.sign(hidden + registration);
-  auto restricted = sdk.activate(error, "token", 42, "abc");
-  require(restricted && !error && !restricted->get_key() &&
-          sdk.make_license_key(error, restricted->to_string()) && !error,
-          "Legacy online activation and signature-only inspection still allow a hidden key");
-  require(!sdk.make_license_key(error, restricted->to_string(), 42, "abc") && error &&
-          error.get_reason(api) == cl::errors::Main::ACCESS_DENIED,
-          "A checked offline load needs the signed license key");
-  error.reset(api);
-  http.response = signer.sign(prefix + registration);
-  auto registered = sdk.activate(error, "token", 42, "abc");
-  require(registered && !error && sdk.make_license_key(error, registered->to_string(), 42, "ABC") && !error,
-          "The checked legacy verifier accepts a matching registration and ignores key capitalization");
-  require(!sdk.make_license_key(error, registered->to_string(), 42, "other") && error,
-          "The checked legacy verifier must match the signed key");
-  error.reset(api);
-
-  http.response = signer.sign(prefix + R"("Block":false,)" + seat);
-  auto license = sdk.get_key(error, "token", 42, "abc");
-  require(license && !error && http.model_version == "3" &&
-          license->check().is_on_right_machine("floating:Device"), "GetKey must request signed leases");
-  require(sdk.activate_floating(error, "token", 42, "ABC", 120) && !error &&
-          http.model_version == "3", "Legacy floating activation");
-  auto saved = sdk.make_license_key(error, license->to_string());
-  require(saved && !error && saved->check().has_feature(1) &&
-          saved->check().is_on_right_machine("floating:Device"), "Legacy saved seat");
-
-  http.response = signer.sign(prefix + R"("Block":true,)" + seat);
-  require(sdk.get_key(error, "token", 42, "abc") && !error, "Blocked licenses remain inspectable");
-  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error &&
-          error.get_reason(api) == cl::errors::Main::KEY_BLOCKED, "Blocked floating license");
-  error.reset(api);
-  require(!sdk.activate(error, "token", 42, "abc") && error &&
-          error.get_reason(api) == cl::errors::Main::KEY_BLOCKED, "Blocked activation");
-
-  for (const auto& response : {std::string("invalid"), signer.sign("{}"), signer.sign("{}", true),
-                               std::string(R"({"result":0,"licenseKey":"e30=","signature":" "})")}) {
-    error.reset(api);
-    auto result = cryptolens_io::v20190401::handle_activate(
-        error, sdk.response_parser, sdk.signature_verifier, response);
-    require(!result && error, "Legacy failures return an empty optional");
-  }
-  error.reset(api);
-  sdk.signature_verifier.set_modulus_base64(error, "");
-  require(static_cast<bool>(error), "Empty RSA modulus");
-}
 
 void exercise_public_key()
 {
@@ -458,6 +127,20 @@ void exercise_public_key()
         R"("Block":false,"ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":1}]})");
     require(!sdk.make_license_key(error, http.response, 42, "abc", 120) && error, "Expired lease");
     error.reset(api);
+
+    http.response = signer->sign(unlimited_with_previous_seats);
+    auto after_removal = sdk.activate_floating(error, "token", 42, "abc", 120);
+    require(after_removal && !error && !after_removal->check().is_on_right_machine("floating:Device"),
+            "A hosted unlimited license can still list another device's floating lease");
+    require(!sdk.make_license_key(error, after_removal->to_string(), 42, "abc", 120) && error,
+            "Online activation cannot transfer an old seat in a saved file");
+    error.reset(api);
+    sdk.require_machine_match = true;
+    require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error,
+            "A mandatory seat match takes priority after the limit is removed");
+    error.reset(api);
+    sdk.require_machine_match = false;
+
     sdk.machine_code_computer.set_machine_code(error, "");
     http.response = signer->sign(key_fields + R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0})");
     require(sdk.activate(error, "token", 42, "abc") && !error, "Unlimited activation without a device");
@@ -784,14 +467,37 @@ void exercise(bool ml)
   require(activate(120) && !error, "A matching floating seat with a zero limit");
   require(!cl::load_configured_license(error, options, saved, 42, "aBc", "Other", 120) && error,
           "A floating seat with a zero limit remains bound to the machine");
-  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"floating:Other","Time":1,"FloatingExpires":4102444800}]})");
-  require(activate(0) && load(saved, "Device") && !error, "An unrelated seat cannot block ordinary activation");
-  require(!activate(120) && error && !load(saved, "Device", 120) && error, "Floating use still needs its own seat");
+  handler.response = signer.sign(unlimited_with_previous_seats);
+  require(activate(120) && !error && !load(saved, "Device", 120) && error,
+          "Other leases cannot delay hosted unlimited activation or grant offline seats");
+  options.require_machine_match = true;
+  require(!activate(120) && error, "An explicit match still requires the requesting device's seat");
+  options.require_machine_match = false;
+  options.server_url = "https://licenses.internal";
+  require(!activate(120) && error, "A proxy with a trusted zero still requires a matching lease");
+  options.server_url = hosted_url;
   options.trust_zero_machine_limit = false;
+  require(activate(120) && !error && !load(saved, "Device", 120) && error,
+          "Hosted activation accepts a signed zero without changing the default offline policy");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[)"
+      R"({"Mid":"floating:A","Time":1,"FloatingExpires":4102444800},)"
+      R"({"Mid":"floating:Lab:C","Time":1,"FloatingExpires":1}]})");
+  require(!activate(120, "Lab:C") && error, "An unrelated lease cannot revive this device's expired lease");
+  require(activate(120, "Lab:D") && !error, "Compare the complete machine code after the floating prefix");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":2,)" + previous_seats);
+  require(!activate(120) && error, "A positive limit still requires the requesting device's seat");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,)" + previous_seats);
+  require(!activate(120) && error, "An omitted limit cannot override another device's seat");
+
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"floating:Other","Time":1,"FloatingExpires":4102444800}]})");
   require(activate(0) && !error, "An unrelated floating seat cannot block ordinary hosted activation");
   if (!ml) {
     require(!load(saved, "Device") && error, "A zero RSA limit cannot override a different seat offline");
+    options.trust_zero_machine_limit = true;
   }
+  require(load(saved, "Other", 120) && !error && !load(saved, "Device", 120) && error,
+          "The existing seat remains bound to its original computer offline");
+  options.trust_zero_machine_limit = false;
   options.server_url = "https://licenses.internal";
   require(!activate(0) && error && !load(handler.response, "Device") && error, "Local seats remain mandatory");
   require(load(handler.response, "Other", 120) && !error, "A local floating lease still works on its device");
@@ -847,7 +553,6 @@ int main()
 {
   try {
 #ifdef CRYPTOLENS_TEST_NATIVE_RSA
-    exercise_legacy_rsa();
     exercise_public_key();
 #endif
     exercise(false);

@@ -10,6 +10,20 @@ add_test (
   COMMAND cryptolens_response_parser_tests
 )
 
+# Exercise the original public API in both builds. Windows signs fixtures with
+# CryptoAPI. On Unix the test signer uses EVP_DigestSign (OpenSSL 1.1.1+).
+if (WIN32 OR (CURL_FOUND AND OpenSSL_FOUND AND NOT OPENSSL_VERSION VERSION_LESS "1.1.1"))
+  add_executable(cryptolens_legacy_rsa_tests LegacyRsa_tests.cpp)
+  target_compile_definitions(cryptolens_legacy_rsa_tests PRIVATE CRYPTOLENS_TEST_NATIVE_RSA)
+  target_link_libraries(cryptolens_legacy_rsa_tests PRIVATE cryptolens)
+  if (WIN32)
+    target_link_libraries(cryptolens_legacy_rsa_tests PRIVATE crypt32)
+  else()
+    target_link_libraries(cryptolens_legacy_rsa_tests PRIVATE OpenSSL::Crypto)
+  endif()
+  add_test(NAME cryptolens_legacy_rsa_tests COMMAND cryptolens_legacy_rsa_tests)
+endif()
+
 if (CRYPTOLENS_ENABLE_ML_DSA)
   add_executable(cryptolens_signed_license_tests SignedLicense_tests.cpp)
   target_link_libraries(cryptolens_signed_license_tests PRIVATE cryptolens OpenSSL::Crypto)

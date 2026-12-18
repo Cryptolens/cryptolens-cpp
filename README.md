@@ -155,6 +155,8 @@ If your customer has activated a license on two computers and you later set **Ma
 
 Yes. Your customer can activate the third computer online with either RSA or ML-DSA-44. This works with `Key::Activate`, `sdk.set_public_key` and the [original RSA setup](docs/legacy-rsa.md#unlimited-devices). You don't need to remove the old registrations or change your code.
 
+If you use `sdk.activate_floating`, your customer can also activate the third computer online straight away. There's no need to wait for the other two computers' leases to expire. Saving this response won't let the third computer use another computer's lease offline.
+
 If you also call `license->check().is_on_right_machine(machineCode)`, keep in mind that it checks whether the computer is registered. It can return `false` on the third computer even though activation succeeded.
 
 **What happens offline?**

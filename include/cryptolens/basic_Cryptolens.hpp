@@ -66,12 +66,14 @@ public:
     , bool floating
     , bool trust_zero_machine_limit = false
     , bool require_machine_match = false
+    , ActivationSource source = ActivationSource::Offline
     )
   : license_key_information_(&license_key_information)
   , product_id_(product_id), key_(&key), machine_code_(&machine_code)
   , fields_to_return_(fields_to_return), floating_(floating)
   , trust_zero_machine_limit_(trust_zero_machine_limit)
   , require_machine_match_(require_machine_match)
+  , source_(source)
   {}
 
   LicenseKeyInformation const&
@@ -111,6 +113,7 @@ public:
 
   bool trust_zero_machine_limit() const { return trust_zero_machine_limit_; }
   bool require_machine_match() const { return require_machine_match_; }
+  ActivationSource source() const { return source_; }
 
 private:
   LicenseKeyInformation const* license_key_information_;
@@ -121,6 +124,7 @@ private:
   bool floating_;
   bool trust_zero_machine_limit_;
   bool require_machine_match_;
+  ActivationSource source_;
 };
 
 class GetKeyEnvironment {
@@ -555,7 +559,8 @@ basic_Cryptolens<Configuration>::activate
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, false, trust_zero_for_activation(), require_machine_match);
+                                            fields_to_return, false, trust_zero_for_activation(),
+                                            require_machine_match, internal::ActivationSource::Hosted);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
@@ -691,7 +696,8 @@ basic_Cryptolens<Configuration>::activate_floating
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, true, trust_zero_for_activation(), require_machine_match);
+                                            fields_to_return, true, trust_zero_for_activation(),
+                                            require_machine_match, internal::ActivationSource::Hosted);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 

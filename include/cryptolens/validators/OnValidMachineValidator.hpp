@@ -29,9 +29,8 @@ public:
     if (machines) {
       auto expected = floating ? "floating:" + expected_machine_code : expected_machine_code;
       for (auto const& machine : *machines) {
-        // A trusted zero can retain old seats after node locking is disabled.
-        bool seat = internal::is_floating_machine(machine.get_mid());
-        if (!env.trust_zero_machine_limit() || (seat && (floating || machine.get_mid() == expected))) {
+        if (!env.trust_zero_machine_limit() ||
+            internal::requires_lease_check(machine.get_mid(), expected_machine_code, floating, env.source())) {
           unlimited = false;
         }
         if (machine.get_mid() == expected && machine.is_active()) {

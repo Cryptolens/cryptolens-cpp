@@ -84,7 +84,8 @@ optional<LicenseSignatureAlgorithm> select_algorithm(basic_Error& error, License
 struct SignedLicenseReader {
   static optional<RawLicenseKey> read(basic_Error& error, std::string const& response_json,
       LicenseOptions const& options, int product_id, std::string const* license_key,
-      std::string const* machine_code, bool floating);
+      std::string const* machine_code, bool floating,
+      v20190401::internal::ActivationSource source = v20190401::internal::ActivationSource::Offline);
 };
 
 optional<LicenseKey> as_license_key(basic_Error& error, optional<RawLicenseKey> raw);
@@ -143,12 +144,14 @@ optional<RawLicenseKey> request_signed_license(
 
   // Hosted Activate enforces the machine limit. Old registrations can remain
   // after the limit is removed. Keep this policy local to the online response.
-  if (machine_code && *algorithm == LicenseSignatureAlgorithm::Rsa && base == hosted_server_url()) {
+  using v20190401::internal::ActivationSource;
+  const auto source = base == hosted_server_url() ? ActivationSource::Hosted : ActivationSource::CustomServer;
+  if (machine_code && *algorithm == LicenseSignatureAlgorithm::Rsa && source == ActivationSource::Hosted) {
     selected.trust_zero_machine_limit = true;
   }
 
   auto raw = SignedLicenseReader::read(error, response, selected, product_id, &license_key,
-                                       machine_code, floating_time_interval > 0);
+                                       machine_code, floating_time_interval > 0, source);
   if (raw && signed_response) { signed_response->swap(response); }
   return raw;
 }
