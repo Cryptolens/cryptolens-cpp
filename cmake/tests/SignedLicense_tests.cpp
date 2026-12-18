@@ -202,6 +202,24 @@ void exercise_legacy_rsa()
           http.sent_empty_code, "Unlimited legacy activation needs only Activate permission");
   require(sdk.make_license_key(error, unlimited->to_string()) && !error, "Saved unlimited RSA license");
   require(sdk.activate_raw(error, "token", 42, "abc") && !error, "Unlimited raw activation");
+  require(!sdk.make_license_key(error, unlimited->to_string(), 42, "abc") && error,
+          "Checked legacy RSA loading cannot infer unlimited access from a zero");
+  error.reset(api);
+  sdk.trust_zero_machine_limit = true;
+  require(sdk.make_license_key(error, unlimited->to_string(), 42, "abc") && !error,
+          "An explicitly trusted unlimited RSA file still works offline");
+  sdk.require_machine_match = true;
+  const auto calls_before_match = http.calls;
+  require(!sdk.activate(error, "token", 42, "abc") && error && http.calls == calls_before_match,
+          "Requiring a device rejects an empty legacy ID before activation");
+  error.reset(api);
+  sdk.machine_code_computer.set_machine_code(error, "Device");
+  require(!sdk.make_license_key(error, unlimited->to_string(), 42, "abc") && error,
+          "A required device overrides a trusted legacy limit");
+  error.reset(api);
+  sdk.machine_code_computer.set_machine_code(error, "");
+  sdk.require_machine_match = false;
+  sdk.trust_zero_machine_limit = false;
 
   const std::string prefix = fields + R"("MaxNoOfMachines":1,)";
   http.response = signer.sign(prefix + R"("Block":false,"ActivatedMachines":[{"Mid":"","Time":1}]})");
@@ -234,6 +252,11 @@ void exercise_legacy_rsa()
   const std::string seat = R"("ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":4102444800}]})";
   error.reset(api);
   sdk.machine_code_computer.set_machine_code(error, "Device");
+  http.response = signer.sign(fields + R"("Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[null]})");
+  auto inspected = sdk.get_key(error, "token", 42, "abc");
+  require(inspected && !error && !sdk.make_license_key(error, inspected->to_string(), 42, "abc") && error,
+          "The legacy RSA verifier cannot infer registration from a hidden list");
+  error.reset(api);
   http.response = signer.sign(prefix + R"("Block":false,)" + seat);
   auto license = sdk.get_key(error, "token", 42, "abc");
   require(license && !error && http.model_version == "3" &&
@@ -272,6 +295,10 @@ void exercise_public_key()
   require(!cl::Key::Activate(invalid, "token", "invalid", 42, "abc", "Device") &&
           invalid.get_reason(cl::api::main()) == cl::errors::Main::INCORRECT_INPUT_PARAMETER,
           "Default Key::Activate rejects an invalid public key");
+  invalid.reset(cl::api::main());
+  cl::LicenseOptions invalid_options;
+  require(!cl::Key::Activate(invalid, "token", invalid_options, 42, "abc", "Device") && invalid,
+          "Default Key::Activate also validates the key supplied in LicenseOptions");
 
   Signer rsa(false), ml(true);
   const auto modulus = rsa_modulus(rsa);
@@ -362,6 +389,26 @@ void exercise_public_key()
     http.response = signer->sign(key_fields + R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0})");
     require(sdk.activate(error, "token", 42, "abc") && !error, "Unlimited activation without a device");
     sdk.machine_code_computer.set_machine_code(error, "Device");
+    http.response = signer->sign(key_fields +
+        R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[null]})");
+    auto inspected = sdk.get_key(error, "token", 42, "abc");
+    require(inspected && !error, "GetKey can inspect a license with a null device placeholder");
+    auto checked = sdk.make_license_key(error, inspected->to_string(), 42, "abc");
+    if (signer->ml) {
+      require(checked && !error, "An explicit ML-DSA zero is authoritative");
+    } else {
+      require(!checked && error, "An ambiguous RSA GetKey response is not proof of activation");
+      error.reset(api);
+    }
+    sdk.trust_zero_machine_limit = true;
+    require(sdk.make_license_key(error, inspected->to_string(), 42, "abc") && !error,
+            "The handle accepts a confirmed unlimited license offline");
+    sdk.require_machine_match = true;
+    require(!sdk.make_license_key(error, inspected->to_string(), 42, "abc") && error,
+            "A mandatory match overrides the handle's trusted limit");
+    error.reset(api);
+    sdk.require_machine_match = false;
+    sdk.trust_zero_machine_limit = false;
     calls = http.calls;
     sdk.set_public_key(error, "invalid");
     require(static_cast<bool>(error), "Reject an invalid replacement key");
@@ -398,7 +445,8 @@ void exercise(bool ml)
   const std::string identity = key_fields + R"("Block":false,)";
   const std::string locked = R"("MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":"Device","Time":1}]})";
   const std::string valid = identity + R"("Expires":4102444800,)" + locked;
-  handler.response = signer.sign(valid);
+  handler.response = signer.sign(identity +
+      R"("Expires":4891363200,"MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":"Device","Time":1,"FriendlyName":"Laptop"}]})");
 
   cl::optional<cl::LicenseKey> license = cl::Key::Activate(
       error, handler, "token", options.public_key, 42, "aBc", "Device");
@@ -409,7 +457,12 @@ void exercise(bool ml)
           handler.license_key == "aBc" && handler.machine_code == "Device" &&
           (ml ? handler.format == "MLDsaV1" : handler.model_version == "3"),
           "Key::Activate forwards the supplied values and selects the signature algorithm");
-  require(load(license->to_string(), "Device") && !error, "Key::Activate offline round trip");
+  auto restored = load(license->to_string(), "Device");
+  require(restored && !error && restored->get_expires() == 4891363200ULL &&
+          restored->get_activated_machines() && restored->get_activated_machines()->size() == 1 &&
+          restored->get_activated_machines()->front().get_friendly_name() &&
+          *restored->get_activated_machines()->front().get_friendly_name() == "Laptop",
+          "Key::Activate preserves a post-2106 expiry and signed friendly name offline");
   require(!cl::Key::Activate(error, handler, "token", options.public_key, 43, "aBc", "Device") && error,
           "Key::Activate rejects a different signed product");
   const auto calls = handler.calls;
@@ -422,6 +475,7 @@ void exercise(bool ml)
   require(!cl::Key::Activate(error, handler, "token", options.public_key, 42, "Wrong", "Device") && error,
           "Key::Activate rejects a different signed license key");
 
+  handler.response = signer.sign(valid);
   auto claims = activate(0);
   require(claims && !error && claims->get_key() && *claims->get_key() == "AbC" &&
           claims->get_f1() && !claims->get_f2() && claims->check().is_on_right_machine("Device"),
@@ -517,7 +571,12 @@ void exercise(bool ml)
   require(activate(0, "") && !error && handler.calls == before_empty + 1 &&
           handler.endpoint == "/api/key/Activate" && handler.sent_empty_code,
           "An empty machine code still uses Activate and sends exactly one request");
-  require(load(saved, "") && !error, "An unlimited license works offline without a machine code");
+  if (!ml) {
+    require(!load(saved, "") && error, "An ambiguous RSA zero cannot authorize an empty ID offline");
+    options.trust_zero_machine_limit = true;
+  }
+  require(load(saved, "") && !error, "A confirmed unlimited license works offline without a machine code");
+  options.trust_zero_machine_limit = false;
   require(!load(saved, "", 120) && error, "Floating use always needs a machine code");
   if (ml) {
     error.reset(api);
@@ -537,8 +596,12 @@ void exercise(bool ml)
           "An unlimited license must still be unblocked");
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[]})");
   require(activate(120) && !error, "Unlimited license with a requested floating interval");
-  require(cl::load_configured_license(error, options, saved, 42, "aBc", "Other", 120) && !error,
-          "An unlimited license has no lease to renew");
+  if (!ml) {
+    require(!load(saved, "Other", 120) && error, "A hidden RSA limit does not grant a floating seat");
+    options.trust_zero_machine_limit = true;
+  }
+  require(load(saved, "Other", 120) && !error, "A confirmed unlimited license has no lease to renew");
+  options.trust_zero_machine_limit = false;
   options.require_machine_match = true;
   const int before_strict = handler.calls;
   require(!activate(0, "") && error && handler.calls == before_strict && !load(saved, "") && error,
@@ -568,6 +631,18 @@ void exercise(bool ml)
   options.require_machine_match = false;
   options.server_url = hosted_url + "/";
 
+  // A restricted GetKey response can be signed correctly without proving activation.
+  if (!ml) {
+    for (const auto& devices : {"null", "[]", "[null]"}) {
+      handler.response = signer.sign(identity +
+          R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":)" + devices + "}");
+      auto inspected = get();
+      require(inspected && !error, "Inspection remains available with a hidden device list");
+      require(!load(saved, "Device") && error && !load(inspected->to_string(), "Device") && error,
+              "Neither the RSA response nor its compact file can grant unverified unlimited access");
+    }
+  }
+
   // A restricted RSA token can hide the real limit by returning zero.
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Device","Time":1}]})");
   require(activate(0) && !error && load(saved, "Device"), "Zero limit with a matching registration");
@@ -581,6 +656,14 @@ void exercise(bool ml)
             "An empty machine code cannot override a restricted RSA registration");
     options.trust_zero_machine_limit = true;
   }
+  error.reset(api);
+  auto with_options = cl::Key::Activate(error, handler, "token", options, 42, "abc", "Device");
+  require(with_options && !error && load(with_options->to_string(), "Device"),
+          "Key::Activate can use a trusted zero limit with old registrations");
+  options.require_machine_match = true;
+  require(!cl::Key::Activate(error, handler, "token", options, 42, "abc", "Device") && error,
+          "A mandatory device match takes priority in Key::Activate");
+  options.require_machine_match = false;
   require(activate(0) && !error && load(saved, "Device"),
           "A confirmed unlimited license can retain old registrations");
   require(activate(0, "") && load(saved, "") && !error,

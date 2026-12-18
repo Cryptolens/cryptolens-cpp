@@ -50,13 +50,15 @@ struct LicenseOptions {
   // For applications that always require a device registration, even when
   // a restricted RSA token reports a zero limit and no registrations.
   bool require_machine_match = false;
-  // Only for publisher responses that expose the actual MaxNoOfMachines.
+  // Required for unlimited RSA use offline. Enable only if every accepted
+  // publisher response exposes the actual MaxNoOfMachines.
   // Custom servers require a match by default. Opt in only for a forwarding
   // proxy, never for locally managed seats. require_machine_match takes priority.
   bool trust_zero_machine_limit = false;
 };
 
-// Reverify a saved response with the same checks as Activate, without making a request.
+// Reverify a saved response without making a request. RSA requires a matching
+// device offline unless the caller explicitly trusts a signed zero limit.
 // For a floating license, pass the same positive interval as at activation.
 optional<LicenseKey> load_configured_license(
     basic_Error& error, LicenseOptions const& options, std::string const& response_json,

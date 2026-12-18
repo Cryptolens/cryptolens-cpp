@@ -115,9 +115,46 @@ void check_machine_registration()
   auto old = parser.make_license_key_information_unsafe(error,
       license_json(R"("F5":true,"ActivatedMachines":[{"Mid":null,"Time":10}],)"));
   expect(old && !error && !old->check().is_on_right_machine(""), "A missing ID cannot match an empty code.");
+  error.reset();
+  auto oversized = parser.make_license_key_information_unsafe(error,
+      license_json(R"("F5":true,"MaxNoOfMachines":4294967296,)"));
+  expect(oversized && !error && !oversized->get_maxnoofmachines(),
+         "An out-of-range limit must stay unknown instead of wrapping to zero.");
   expect(check_saved(seat), "Allow an active saved lease.");
   expect(!check_saved(expired), "Reject an expired saved lease.");
   expect(!check_saved(missing), "Reject a missing saved lease expiry.");
+}
+
+void check_timestamps_and_friendly_names()
+{
+  cryptolens::Error error;
+  cryptolens::ResponseParser_ArduinoJson7 parser(error);
+  auto license = parser.make_license_key_information_unsafe(error, R"({
+    "ProductId":1,"Created":4294967296,"Expires":4891363200,"SignDate":4294967297,
+    "Period":1,"Block":false,"TrialActivation":false,
+    "F1":true,"F2":false,"F3":false,"F4":false,"F5":false,"F6":false,"F7":false,"F8":false,
+    "Customer":{"Id":1,"Created":4294967298},
+    "ActivatedMachines":[
+      {"Mid":"A","Time":4294967299,"FriendlyName":"Laptop"},
+      {"Mid":"B","Time":1,"FriendlyName":null},
+      {"Mid":"C","Time":1},
+      {"Mid":"D","Time":1,"FriendlyName":""}
+    ]})");
+  expect(license && !error, "Accept timestamps beyond the Windows unsigned long range.");
+  if (!license) { return; }
+  expect(license->get_created() == 4294967296ULL && license->get_expires() == 4891363200ULL &&
+         license->get_sign_date() == 4294967297ULL && license->get_customer() &&
+         license->get_customer()->get_created() == 4294967298ULL, "Preserve 64-bit timestamps.");
+
+  const auto& machines = license->get_activated_machines();
+  expect(machines && machines->size() == 4, "Keep all device records.");
+  if (!machines || machines->size() != 4) { return; }
+  expect(machines->at(0).get_time() == 4294967299ULL && machines->at(0).get_friendly_name() &&
+         *machines->at(0).get_friendly_name() == "Laptop", "Keep device time and friendly name.");
+  expect(!machines->at(1).get_friendly_name() && !machines->at(2).get_friendly_name(),
+         "Missing and null friendly names are absent.");
+  expect(machines->at(3).get_friendly_name() && machines->at(3).get_friendly_name()->empty(),
+         "An explicitly empty friendly name is preserved.");
 }
 
 void signed_integer_values_are_preserved()
@@ -177,6 +214,7 @@ int main()
   expect(!error, "The WinHTTP request builder should work independently of COM.");
 #endif
   check_machine_registration();
+  check_timestamps_and_friendly_names();
   signed_integer_values_are_preserved();
   invalid_f5_is_rejected("", "A missing F5 field should be rejected.");
   invalid_f5_is_rejected(

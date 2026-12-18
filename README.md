@@ -67,6 +67,8 @@ Use a stable machine code and a token that permits activation and returning the 
 With `Key::Activate` and `set_public_key`, only ordinary
 [unlimited licenses](#changing-a-license-to-unlimited-devices) can use an empty code.
 To reuse an HTTP request handler, pass it immediately after `error` in the same call.
+You can also pass [`LicenseOptions`](#changing-a-license-to-unlimited-devices) in place of
+`publicKey` to configure the machine check.
 
 ### Using an SDK handle
 
@@ -129,6 +131,11 @@ if (license->check().has_feature(1)) {
     // Enable feature 1.
 }
 ```
+
+**RSA offline verification requires a matching registration by default.** A restricted
+token can hide the real machine limit behind a zero. This also affects genuine unlimited
+RSA licenses with no matching registration, even after successful online activation.
+See [how to configure unlimited RSA licenses](#changing-a-license-to-unlimited-devices).
 
 For floating licenses, pass the same interval as the last argument. Loading cannot renew
 a lease. The two-argument `sdk.make_license_key(error, saved)` verifies the signature and
@@ -542,7 +549,8 @@ if (license->get_f1()) {
 ```
 
 For [unlimited licenses](#changing-a-license-to-unlimited-devices), you can pass `""`
-to both `activate_configured` and `load_configured_license` with a zero floating interval.
+to `activate_configured` with a zero floating interval. To load that license offline
+with an empty code, RSA requires explicit trust in the signed zero limit.
 With the configured API, node-locked licenses, floating requests and named assignments
 require a nonempty ID. Both APIs reject whitespace-only codes and codes containing
 a null character.
@@ -572,17 +580,32 @@ Devolens can retain old device registrations when you set **Maximum Number of Ma
 to zero. ML-DSA omits a hidden limit, so an explicit zero lets new devices activate even
 when old registrations remain. Devolens issues no floating seat for an unlimited license.
 
-RSA can report a hidden limit as zero. By default, the SDK still enforces any signed
-registrations in that case. If you know that your RSA tokens always expose the actual
-machine limit, set `options.trust_zero_machine_limit = true` for activation and offline
-loading. With the standard handle, set `sdk.trust_zero_machine_limit = true`
-before activation. For a confirmed unlimited license, an old floating seat does not
-block ordinary activation or offline loading on another device. A floating request
-still requires a matching, unexpired lease whenever the response contains seats.
+A restricted RSA response can contain a zero limit and no visible devices, just like
+a genuine unlimited license. Online activation still accepts a zero with no registrations.
+By default, checked offline loading requires a matching registration for RSA, even
+when the device list is empty or missing. A floating seat must also have a valid lease.
 
-For applications that always require a matching registration, including local named
-assignments, set `options.require_machine_match = true`. This takes precedence over
-`trust_zero_machine_limit` and also applies when the license lists no devices.
+Only trust a zero when **every RSA response your application accepts** exposes the real
+limit. Configure this in the application, never from a saved file. For example, to
+accept confirmed unlimited licenses even if they retain old registrations, use the
+same options for `Key::Activate` and `cl::load_configured_license`.
+
+```cpp
+cl::LicenseOptions options;
+options.public_key = publicKey;
+options.trust_zero_machine_limit = true;
+auto license = Key::Activate(error, token, options, productId, key, machineCode);
+if (error || !license) { return 1; }
+```
+
+With a handle, set `sdk.trust_zero_machine_limit = true` before activation and
+checked offline loading. An old floating seat does not block ordinary use of a
+confirmed unlimited license on another device. A floating request still requires
+a matching, unexpired lease whenever the response contains seats.
+
+If your application always requires a device registration, including for local named
+assignments, set `options.require_machine_match = true` or `sdk.require_machine_match = true`.
+This takes precedence over `trust_zero_machine_limit` and requires a nonempty machine code.
 
 ### Retrieving a license
 

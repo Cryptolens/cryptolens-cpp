@@ -15,12 +15,23 @@ optional<LicenseKey> Key::Activate(
 {
   if (error) { return nullopt; }
 
+  LicenseOptions options;
+  options.public_key = public_key;
+  return Activate(error, token, options, product_id, license_key, machine_code);
+}
+
+optional<LicenseKey> Key::Activate(
+    basic_Error& error, std::string const& token, LicenseOptions const& options,
+    int product_id, std::string const& license_key, std::string const& machine_code)
+{
+  if (error) { return nullopt; }
+
 #ifdef _WIN32
   RequestHandler_WinHTTP transport(error);
 #else
   RequestHandler_curl transport(error);
 #endif
-  return Activate(error, transport, token, public_key, product_id, license_key, machine_code);
+  return Activate(error, transport, token, options, product_id, license_key, machine_code);
 }
 
 } // namespace latest

@@ -349,6 +349,13 @@ optional<LicenseKey> load_configured_license(basic_Error& error, LicenseOptions 
   if (!algorithm) { return nullopt; }
   auto selected = options;
   selected.signature_algorithm = *algorithm;
+
+  // A saved RSA GetKey response can hide both the limit and the registrations.
+  // Its zero alone cannot establish that this device is authorized offline.
+  if (*algorithm == LicenseSignatureAlgorithm::Rsa && !options.trust_zero_machine_limit) {
+    selected.require_machine_match = true;
+  }
+
   auto raw = detail::SignedLicenseReader::read(error, response_json, selected, product_id,
                                                &license_key, &machine_code, floating_time_interval > 0);
   auto result = detail::as_license_key(error, std::move(raw));

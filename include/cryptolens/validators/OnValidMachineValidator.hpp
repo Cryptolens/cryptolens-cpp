@@ -25,7 +25,7 @@ public:
 
     auto const& machines = license_key_information.get_activated_machines();
     auto const& maxnoofmachines = license_key_information.get_maxnoofmachines();
-    bool unlimited = maxnoofmachines && *maxnoofmachines == 0;
+    bool unlimited = !env.require_machine_match() && maxnoofmachines && *maxnoofmachines == 0;
     if (machines) {
       auto expected = floating ? "floating:" + expected_machine_code : expected_machine_code;
       for (auto const& machine : *machines) {

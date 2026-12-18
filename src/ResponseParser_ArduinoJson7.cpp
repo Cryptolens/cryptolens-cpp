@@ -44,12 +44,12 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   bool mandatory_missing =
       !( j["ProductId"].is<unsigned long>()
-      && j["Created"].is<unsigned long>()
-      && j["Expires"].is<unsigned long>()
+      && j["Created"].is<std::uint64_t>()
+      && j["Expires"].is<std::uint64_t>()
       && j["Period"].is<int>()
       && j["Block"].is<bool>()
       && j["TrialActivation"].is<bool>()
-      && j["SignDate"].is<unsigned long>()
+      && j["SignDate"].is<std::uint64_t>()
       && j["F1"].is<bool>()
       && j["F2"].is<bool>()
       && j["F3"].is<bool>()
@@ -97,7 +97,7 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
     bool valid =
          c["Id"].is<unsigned long>()
-      && c["Created"].is<unsigned long>();
+      && c["Created"].is<std::uint64_t>();
 
     if (valid) {
       customer = Customer(
@@ -105,7 +105,7 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
         , c["Name"].is<const char*>()        && c["Name"].as<const char*>() != NULL        ?  c["Name"].as<const char*>()        : ""
         , c["Email"].is<const char*>()       && c["Email"].as<const char*>() != NULL       ?  c["Email"].as<const char*>()       : ""
         , c["CompanyName"].is<const char*>() && c["CompanyName"].as<const char*>() != NULL ?  c["CompanyName"].as<const char*>() : ""
-        , c["Created"].as<unsigned long>()
+        , c["Created"].as<std::uint64_t>()
         );
     }
   }
@@ -127,17 +127,23 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
       auto lease = machine["FloatingExpires"];
       std::uint64_t floating_expires = lease.is<std::uint64_t>() ? lease.as<std::uint64_t>() : 0;
 
+      optional<std::string> friendly_name;
+      if (machine["FriendlyName"].is<const char*>()) {
+        friendly_name = machine["FriendlyName"].as<std::string>();
+      }
+
       // Keep registrations with no ID for restricted RSA limits, but distinguish
       // them from an explicit empty ID used by older applications.
       const bool has_mid = !mid.isNull();
       v.emplace_back(has_mid ? mid.as<std::string>() : std::string(), machine["IP"] | "",
-                     machine["Time"].as<std::uint64_t>(), nullopt, floating_expires, has_mid);
+                     machine["Time"].as<std::uint64_t>(), std::move(friendly_name), floating_expires, has_mid);
     }
     activated_machines = std::move(v);
   }
 
-  if (j["MaxNoOfMachines"].is<unsigned long>()) {
-    maxnoofmachines = j["MaxNoOfMachines"].as<unsigned long>();
+  // An out-of-range limit must never narrow to zero (unlimited).
+  if (j["MaxNoOfMachines"].is<int>() && j["MaxNoOfMachines"].as<int>() >= 0) {
+    maxnoofmachines = j["MaxNoOfMachines"].as<int>();
   }
 
   if (j["AllowedMachines"].is<const char*>() && j["AllowedMachines"].as<const char*>() != NULL) {
@@ -182,12 +188,12 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
   return make_optional(LicenseKeyInformation(
     api::internal::main(),
     j["ProductId"].as<unsigned long>(),
-    j["Created"].as<unsigned long>(),
-    j["Expires"].as<unsigned long>(),
+    j["Created"].as<std::uint64_t>(),
+    j["Expires"].as<std::uint64_t>(),
     j["Period"].as<int>(),
     j["Block"].as<bool>(),
     j["TrialActivation"].as<bool>(),
-    j["SignDate"].as<unsigned long>(),
+    j["SignDate"].as<std::uint64_t>(),
     j["F1"].as<bool>(),
     j["F2"].as<bool>(),
     j["F3"].as<bool>(),

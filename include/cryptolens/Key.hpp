@@ -15,6 +15,11 @@ public:
   static optional<LicenseKey> Activate(
       basic_Error& error, std::string const& token, std::string const& public_key,
       int product_id, std::string const& license_key, std::string const& machine_code);
+
+  // Use the same options for activation and checked offline loading.
+  static optional<LicenseKey> Activate(
+      basic_Error& error, std::string const& token, LicenseOptions const& options,
+      int product_id, std::string const& license_key, std::string const& machine_code);
 #endif
 
   // Applications with their own request handler can reuse the same activation path.
@@ -28,6 +33,15 @@ public:
 
     LicenseOptions options;
     options.public_key = public_key;
+    return Activate(error, transport, token, options, product_id, license_key, machine_code);
+  }
+
+  template<typename RequestHandler>
+  static optional<LicenseKey> Activate(
+      basic_Error& error, RequestHandler& transport, std::string const& token,
+      LicenseOptions const& options, int product_id, std::string const& license_key,
+      std::string const& machine_code)
+  {
     return activate_configured(error, transport, options, token, product_id, license_key, machine_code);
   }
 };

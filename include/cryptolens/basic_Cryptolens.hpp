@@ -65,11 +65,13 @@ public:
     , int fields_to_return
     , bool floating
     , bool trust_zero_machine_limit = false
+    , bool require_machine_match = false
     )
   : license_key_information_(&license_key_information)
   , product_id_(product_id), key_(&key), machine_code_(&machine_code)
   , fields_to_return_(fields_to_return), floating_(floating)
   , trust_zero_machine_limit_(trust_zero_machine_limit)
+  , require_machine_match_(require_machine_match)
   {}
 
   LicenseKeyInformation const&
@@ -108,6 +110,7 @@ public:
   }
 
   bool trust_zero_machine_limit() const { return trust_zero_machine_limit_; }
+  bool require_machine_match() const { return require_machine_match_; }
 
 private:
   LicenseKeyInformation const* license_key_information_;
@@ -117,6 +120,7 @@ private:
   int fields_to_return_;
   bool floating_;
   bool trust_zero_machine_limit_;
+  bool require_machine_match_;
 };
 
 class GetKeyEnvironment {
@@ -392,8 +396,11 @@ public:
     , std::string const& feature
     );
 
-  // Opt in only if the RSA token always exposes the actual machine limit.
+  // Checked offline loading requires a device match for RSA by default.
+  // Opt in only when all accepted RSA responses expose the real machine limit.
   bool trust_zero_machine_limit = false;
+  // Require a nonempty registered ID even on licenses with unlimited capacity.
+  bool require_machine_match = false;
 
   typename Configuration::ResponseParser response_parser;
   typename Configuration::RequestHandler request_handler;
@@ -412,9 +419,16 @@ private:
   {
     auto options = *signing_;
     options.trust_zero_machine_limit = trust_zero_machine_limit;
+    options.require_machine_match = require_machine_match;
     return options;
   }
 #endif
+
+  bool valid_device_id(std::string const& machine_code) const
+  {
+    return require_machine_match ? internal::valid_machine_code(machine_code)
+                                 : internal::valid_legacy_machine_code(machine_code);
+  }
 
   bool trusted_machine_limit() const
   {
@@ -535,7 +549,7 @@ basic_Cryptolens<Configuration>::activate
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, false, trusted_machine_limit());
+                                            fields_to_return, false, trusted_machine_limit(), require_machine_match);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE); return nullopt; }
 
@@ -671,7 +685,7 @@ basic_Cryptolens<Configuration>::activate_floating
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 
   typename internal::ActivateEnvironment env(*y, product_id, key, machine_code,
-                                            fields_to_return, true, trusted_machine_limit());
+                                            fields_to_return, true, trusted_machine_limit(), require_machine_match);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_ACTIVATE_FLOATING); return nullopt; }
 
@@ -737,7 +751,7 @@ basic_Cryptolens<Configuration>::activate_
   }
 #endif
 
-  if (!internal::valid_key_arguments(token, key) || !internal::valid_legacy_machine_code(machine_code)) {
+  if (!internal::valid_key_arguments(token, key) || !valid_device_id(machine_code)) {
     e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
   }
@@ -811,7 +825,7 @@ basic_Cryptolens<Configuration>::activate_floating_
 {
   if (e) { return nullopt; }
 
-  if (!internal::valid_key_arguments(token, key) || !internal::valid_legacy_machine_code(machine_code)
+  if (!internal::valid_key_arguments(token, key) || !valid_device_id(machine_code)
       || floating_time_interval <= 0 || floating_time_interval > INT32_MAX) {
     e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
@@ -1140,7 +1154,7 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string co
   auto machine = machine_code_computer.get_machine_code(e);
   if (e) { return nullopt; }
   if (floating_time_interval < 0 || !internal::valid_key_arguments("", key) ||
-      !internal::valid_legacy_machine_code(machine)) {
+      !valid_device_id(machine)) {
     e.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
     return nullopt;
   }
@@ -1156,8 +1170,11 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string co
     return nullopt;
   }
 
+  // Match the checked loader's policy when using the legacy RSA verifier too.
+  const bool trust_limit = trusted_machine_limit();
   internal::ActivateEnvironment env(license->get_license_key_information(), product_id, key,
-                                    machine, 0, floating_time_interval > 0, trusted_machine_limit());
+                                    machine, 0, floating_time_interval > 0, trust_limit,
+                                    require_machine_match || !trust_limit);
   activate_validator.validate(e, env);
   if (e) { e.set_call(api::main(), errors::Call::BASIC_SKM_MAKE_LICENSE_KEY); return nullopt; }
   return license;
