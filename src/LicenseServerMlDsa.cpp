@@ -1,3 +1,8 @@
+// Windows min/max macros disable ArduinoJson's std::string converters.
+#if defined(_WIN32) && !defined(NOMINMAX)
+#define NOMINMAX
+#endif
+
 #include "LicenseServerMlDsa.hpp"
 
 #include <climits>

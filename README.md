@@ -10,7 +10,7 @@ The easiest way to verify a license key in your C++ application is to use `Key::
 
 ### Getting started with RSA
 
-On Windows, the SDK uses CryptoAPI and WinHTTP, which are included in Windows. On Linux and macOS, you'll need the OpenSSL and libcurl development files. If you're already using the C++ SDK with RSA, you can keep your existing libraries. The default build doesn't require OpenSSL 3.5.
+On Windows, the SDK uses CryptoAPI and WinHTTP, which are included in Windows. On Linux and macOS, you'll need the OpenSSL and libcurl development files. If you're already using the C++ SDK with RSA, you can keep your existing libraries. We test both RSA interfaces with OpenSSL 1.1.1 and C++11.
 
 The example below uses CMake and C++11. If you're upgrading, please rebuild the library and your application together. If you're using Visual Studio without CMake, see the [Visual Studio instructions](docs/legacy-rsa.md#visual-studio).
 
