@@ -1,8 +1,8 @@
 # Existing C++ Applications Using RSA
 
-If your application calls `set_modulus_base64` and `set_exponent_base64`, you can keep
-using `basic_Cryptolens`. The default build supports this API without enabling ML-DSA-44.
-For a new integration, see [RSA and ML-DSA-44 with Key::Activate](../README.md#rsa-and-ml-dsa-44).
+If you already use `set_modulus_base64` and `set_exponent_base64` to specify your RSA public key, you can continue using the library as before. We've collected the examples for this version of `basic_Cryptolens` here. They work with the default build, without enabling ML-DSA-44.
+
+If you're just getting started, we recommend using [Key::Activate](../README.md#activate-a-license) instead. It lets you copy the entire public key in one go.
 
 - [Build the examples](#example-projects)
 - [Activate a license](#library-overview)
@@ -18,16 +18,16 @@ For the [Unix examples](../examples/unix/), install the OpenSSL and libcurl deve
 packages. On Debian or Ubuntu, use `apt-get install libcurl4-openssl-dev libssl-dev`.
 On Fedora or Red Hat, use `dnf install libcurl-devel openssl-devel`.
 
-From the root of your SDK checkout, build the examples with CMake 3.13 or later.
+Once you've installed both packages, open the folder where you downloaded the SDK and run the following commands with CMake 3.13 or later.
 
 ```sh
 cmake -S examples/unix/cmake -B build-rsa
 cmake --build build-rsa --target example_activate
 ```
 
-The example project declares support for older CMake versions. With CMake 4, add
-`-DCMAKE_POLICY_VERSION_MINIMUM=3.5` to the first command. To use the library in your
-own project, add `add_subdirectory(cryptolens-cpp)` and link your target to `cryptolens`.
+If you're using CMake 4, please add `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` to the first command. The example project was originally written for an earlier version of CMake.
+
+To use the library in your own project, add `add_subdirectory(cryptolens-cpp)` to your `CMakeLists.txt` and link your application to `cryptolens`.
 
 ### Visual Studio
 
@@ -40,9 +40,9 @@ for the include and linker settings.
 
 ## Library Overview
 
-In [Account Security](https://app.cryptolens.io/Security#license-signing-keys), find the RSA public
-key. Copy the text inside `<Modulus>` and `<Exponent>` separately. Use `AQAB` only if it matches
-your exponent. Keep your existing machine code provider and the device ID used at activation.
+Let's say you've enabled Feature 1 for customers who purchased the Pro version of your application. The code below shows how to activate a license and check if the customer has access to this feature.
+
+First, copy your RSA public key from [Account Security](https://app.cryptolens.io/Security#license-signing-keys). The part between `<Modulus>` and `</Modulus>` goes into `set_modulus_base64`. Do the same for `<Exponent>` and `set_exponent_base64`. In our example the exponent is `AQAB`. Please use the value in your own key.
 
 ```cpp
 #include <cryptolens/core.hpp>
@@ -86,9 +86,7 @@ int main()
 }
 ```
 
-Replace the example product ID `3646` and license key with your product ID and the
-customer's license key. Use an [access token](https://app.cryptolens.io/User/AccessToken/)
-with the **Activate** permission. Supply the actual device ID in place of `YOUR_MACHINE_CODE`.
+To try this out, create an [access token](https://app.cryptolens.io/User/AccessToken/) with the **Activate** permission. Replace `3646` with your product ID and `MPDWY-PQAOW-FKSCH-SGAAU` with a license key for that product. For `YOUR_MACHINE_CODE`, use the ID of the device where the application is running.
 
 ### Choosing a Configuration
 
@@ -97,18 +95,15 @@ with the **Activate** permission. Supply the actual device ID in place of `YOUR_
 | `Configuration_Unix` or `Configuration_Unix_CheckExpires` | OpenSSL and libcurl |
 | `Configuration_Windows` or `Configuration_Windows_CheckExpires` | CryptoAPI and WinHTTP |
 
-Both configurations check expiry using the system clock. Use `Configuration_Unix_IgnoreExpires`
-or `Configuration_Windows_IgnoreExpires` only if your application handles license expiry itself.
+In both cases, the library checks the expiry date using the clock on the customer's computer. If you already handle this in your application, you can use `Configuration_Unix_IgnoreExpires` or `Configuration_Windows_IgnoreExpires`.
 
-`MachineCodeComputer_static` lets you set the machine code yourself. Existing applications
-can keep `MachineCodeComputer_COM` on Windows or `MachineCodeComputer_SystemdDBusInodes_SHA256`
-on Linux. Changing how you compute the ID can register an existing device again.
+In the example above, we used `MachineCodeComputer_static` since we already have a machine code. If you use `MachineCodeComputer_COM` on Windows or `MachineCodeComputer_SystemdDBusInodes_SHA256` on Linux, we recommend keeping the same method. Otherwise, a customer who updates your application may end up registering the same computer twice.
 
 ## Offline Activation
 
-At startup, set up the handle with the same RSA public key and the current device ID.
-Read `saved` from the file and supply the expected product ID and the customer's license
-key from your application.
+Once you've activated the license, you can save the string returned by `license->to_string()` to a file. The next time your customer starts the application, read the file into `saved` and use the code below.
+
+Set up `sdk` as in the activation example, using your RSA public key and the current device's machine code. Use your product ID and the license key the customer entered.
 
 ```cpp
 auto loaded = sdk.make_license_key(error, saved, productId, key);
@@ -119,38 +114,29 @@ if (loaded->get_f1()) {
 }
 ```
 
-The checked overload verifies the signature, product, license key, block status,
-expiry and device with the default configuration. The two-argument overload
-`sdk.make_license_key(error, saved)` verifies the signature for inspection only.
+By supplying `productId` and `key`, we can check that the file belongs to the license we're expecting. With the default configuration, the library also verifies the signature and checks the machine code, expiry date and block status.
 
-An access token that hides `Key` can still work with the original online RSA activation.
-Checked loading with an expected key needs the signed `Key` and returns `ACCESS_DENIED`
-if it is missing. In that case, allow the access token to return `Key` and activate again.
+If you only call `sdk.make_license_key(error, saved)`, the library verifies the signature and lets you read the license. Use the example above when deciding whether to give the customer access.
+
+If activation works but you get `ACCESS_DENIED` when loading the file, check whether your access token hides `Key`. The original RSA activation method can work without it. To compare the two license keys offline, the library needs `Key` in the signed file. Allow the access token to return it and activate the license again.
 
 ### Unlimited Devices
 
-A restricted RSA access token can report `MaxNoOfMachines` as zero even for a
-node-locked license. By default, checked offline loading requires a matching registration,
-including when online activation succeeded with a zero limit and an empty device list.
+If you set **Maximum Number of Machines** to `0`, your customer can use the license on any number of devices. However, an RSA file can also contain `MaxNoOfMachines = 0` if the access token hides the actual limit. This is why the library looks for the current machine when loading the file, even if online activation succeeded and the list of machines is empty.
 
-If **every RSA response you accept includes the actual limit**, you can set
-`sdk.trust_zero_machine_limit = true` before both activation and checked loading.
-This also allows ordinary unlimited licenses that retain older device registrations.
-Keep this setting in your application. If a device must always be registered, set
-`sdk.require_machine_match = true` instead.
+If you're sure that **all the RSA files you accept show the actual limit**, you can set `sdk.trust_zero_machine_limit = true` in your application before activating or loading a license. This also covers licenses that still list machines registered before you changed the limit to zero.
+
+If you always want to check that the device is registered, use `sdk.require_machine_match = true`.
 
 ### Floating Licenses
 
-Request a 120-second lease with `sdk.activate_floating(error, token, productId, key, 120)`.
-Load a saved floating activation with `sdk.make_license_key(error, saved, productId, key, 120)`.
-The matching seat needs a signed `FloatingExpires` in the future, even with `IgnoreExpires`.
-This also applies to `is_on_right_machine` for a `floating:` ID. Activate again to renew an
-expired lease or replace an older file without a signed lease expiry.
+For a floating license, use `sdk.activate_floating(error, token, productId, key, 120)`. In this example, the customer can use the seat for two minutes. To keep it, call the same method again before the two minutes are up.
+
+If you save the license, pass the same interval to `sdk.make_license_key(error, saved, productId, key, 120)`. Loading the file won't renew the seat. The library checks `FloatingExpires` even if you use `IgnoreExpires`. This also applies when you call `is_on_right_machine` with a `floating:` ID. If it has passed or is missing from an older file, please activate again.
 
 ## HTTPS Requests Outside the Library
 
-If another component makes the activation request, pass its complete signed response
-to the same checked overload. Configure the trusted public key and device ID independently.
+You may already be making the HTTPS request yourself. In this case, you can pass the entire signed response to `make_license_key` just as you did with the saved file. As before, use your own public key and the current device's machine code.
 
 ```cpp
 auto loaded = sdk.make_license_key(error, webApiResponse, productId, key);
@@ -165,21 +151,17 @@ activation or a signed response from standard input. Use the same license and de
 
 ### Error Classes
 
-Use `cl::Error` from `<cryptolens/Error.hpp>` to read diagnostic information without
-passing an API version. The SDK methods accept its base class, `cl::basic_Error`.
+In the activation example, we used `cl::Error`. It inherits from `cl::basic_Error` and lets us retrieve more information about an error without specifying the API version. To use it, include `<cryptolens/Error.hpp>`.
 
 ### Interface Overview
 
-Check `if (error || !license)` before accessing the result. With `cl::Error`, use
-`error.get_subsystem()` to identify the source, `error.get_reason()` for the reason
-within that subsystem and `error.get_extra()` for details from the underlying library.
+We check `if (error || !license)` before accessing the license. If an error occurred, `error.get_subsystem()` tells us which part of the library reported it. We can then use `error.get_reason()` and `error.get_extra()` to find out what happened.
 
 <a id="behavior-when-error-has-occured"></a>
 
 ### Behavior After an Error
 
-Subsequent calls that receive the same error object can return early. Handle the failure
-and use a fresh error object or `error.reset()` before retrying. Repeat any setup that failed.
+For example, if setting the RSA public key fails, calling `activate` with the same error object can return immediately. Once you've handled the error, call `error.reset()` or create a new error object and repeat the step that failed.
 
 ### Error Codes
 
@@ -220,16 +202,10 @@ Keep detailed signature verification diagnostics private.
 
 ## Upgrading an Existing Application
 
-Rebuild your application and the library together. The SDK now stores floating lease
-expiry and wider IDs. See [64-bit license and data object IDs](../README.md#license-and-data-object-ids).
+If you're updating the SDK, please rebuild both the library and your application. We've added the expiry time of a floating seat and support for [64-bit license and data object IDs](../README.md#license-and-data-object-ids).
 
-The original activation methods still accept an empty machine code when it matches the
-signed registration. Use a stable, nonempty ID for new device registrations. Whitespace-only
-codes and embedded null characters are invalid. Signed licenses need a Boolean `Block` field.
+If an existing registration has an empty machine code, the original activation methods can still match it. For new registrations, we recommend using a unique ID for each device. A machine code can't consist entirely of whitespace or contain a null character. The signed response needs to include `Block` (`true` or `false`).
 
-To use one public key string for either algorithm, follow the
-[OpenSSL 3.5 and CMake instructions](../README.md#rsa-and-ml-dsa-44). Replace the two
-signature verifier calls with `sdk.set_public_key(error, publicKey)`. Keep your activation
-calls and machine code provider. Allow the access token to return `Key`. With this setup
-only ordinary unlimited licenses can use an empty machine code. Retain the RSA public key
-for saved RSA files. To activate without a handle, use [Key::Activate](../README.md#activate-a-license).
+If you'd like to start using ML-DSA-44, follow the [CMake instructions](../README.md#rsa-and-ml-dsa-44) for OpenSSL 3.5 or later. You can then replace the two calls to `set_modulus_base64` and `set_exponent_base64` with `sdk.set_public_key(error, publicKey)`. You can keep calling `sdk.activate` and `sdk.activate_floating` as before.
+
+Please make sure your access token allows the API to return `Key`. With `set_public_key`, you can leave the machine code empty only for a regular activation of an unlimited license. Keep your RSA public key if you still need to verify existing RSA files.
