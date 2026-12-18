@@ -98,7 +98,7 @@ if (loaded->get_f1()) {
 }
 ```
 
-This gives us the same checks without an Internet connection. The file can be up to 8 MiB.
+You can verify a saved license of up to 8 MiB without an Internet connection.
 
 If you block a license today, a file saved yesterday won't reflect this change. We therefore recommend checking the license online from time to time. If the server rejects the license, don't fall back to the saved file.
 
@@ -153,26 +153,17 @@ If you only want to retrieve license information, use `sdk.get_key(error, token,
 
 If your customer has activated a license on two computers and you later set **Maximum Number of Machines** to `0`, both computers may still appear on the license. Can the customer use it on a third computer?
 
-With **ML-DSA-44**, yes. A zero in `MaxNoOfMachines` means unlimited devices. If your access token hides the limit, Devolens leaves the field out of the signed response.
+Yes. Your customer can activate the third computer online with either RSA or ML-DSA-44. This works with `Key::Activate`, `sdk.set_public_key` and the [original RSA setup](docs/legacy-rsa.md#unlimited-devices). You don't need to remove the old registrations or change your code.
 
-With **RSA**, you can also get a zero if the access token hides the limit. In that case, the customer might still be limited to two computers.
+If you also call `license->check().is_on_right_machine(machineCode)`, keep in mind that it checks whether the computer is registered. It can return `false` on the third computer even though activation succeeded.
 
-If you've set the limit to zero and use the [original RSA setup](docs/legacy-rsa.md#unlimited-devices), your customer can still activate the third computer online without any code changes.
+**What happens offline?**
 
-With `Key::Activate` or `sdk.set_public_key`, the default RSA checks work as follows.
+With ML-DSA-44, a zero in `MaxNoOfMachines` means unlimited devices. If your access token hides the limit, Devolens leaves the field out of the signed response.
 
-- **Online** - A zero with an empty list of machines passes the machine check. If the two old registrations are still there, the library looks for the current machine.
-- **Offline** - The library looks for the current machine even if the list is empty. This is why an unlimited RSA license can work online and fail offline.
+With RSA, the saved license can also contain a zero when the access token hides the limit. The library can't tell from the file alone whether the customer can use a third computer. That's why `devolens::load_configured_license` looks for the current machine by default.
 
-Only enable `trust_zero_machine_limit` if **every RSA response your application accepts includes the actual limit**. This tells the library that a zero really does mean unlimited devices. Set this in your application and pass the same `options` to `Key::Activate` and `devolens::load_configured_license`.
-
-```cpp
-devolens::LicenseOptions options;
-options.public_key = publicKey;
-options.trust_zero_machine_limit = true;
-auto license = Key::Activate(error, token, options, productId, key, machineCode);
-if (error || !license) { return 1; }
-```
+If you're sure that **all the RSA files you accept show the actual limit**, add `options.trust_zero_machine_limit = true` to the [offline example](#offline-activation) before loading the file.
 
 If you're using `devolens::Client`, the corresponding setting is `sdk.trust_zero_machine_limit = true`.
 

@@ -432,12 +432,8 @@ private:
 
   bool trust_zero_for_activation() const
   {
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
-    if (signing_) { return trusted_machine_limit(); }
-#endif
-    // Legacy RSA treats zero as unlimited after a successful online activation,
-    // even if the license still lists devices registered under an earlier limit.
-    return true;
+    // Both online methods use hosted Activate, including after set_public_key().
+    return !require_machine_match;
   }
 
   bool trusted_machine_limit() const

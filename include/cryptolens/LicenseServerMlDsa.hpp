@@ -47,8 +47,7 @@ struct LicenseOptions {
   std::string server_url = detail::hosted_server_url();
   // Equivalent to the existing CheckExpires / IgnoreExpires configurations.
   bool check_expiry = true;
-  // For applications that always require a device registration, even when
-  // a restricted RSA token reports a zero limit and no registrations.
+  // Require a registration even if the hosted service returns a zero machine limit.
   bool require_machine_match = false;
   // Required for unlimited RSA use offline. Enable only if every accepted
   // publisher response exposes the actual MaxNoOfMachines.
@@ -141,6 +140,13 @@ optional<RawLicenseKey> request_signed_license(
   if (error) { return nullopt; }
   auto selected = options;
   selected.signature_algorithm = *algorithm;
+
+  // Hosted Activate enforces the machine limit. Old registrations can remain
+  // after the limit is removed. Keep this policy local to the online response.
+  if (machine_code && *algorithm == LicenseSignatureAlgorithm::Rsa && base == hosted_server_url()) {
+    selected.trust_zero_machine_limit = true;
+  }
+
   auto raw = SignedLicenseReader::read(error, response, selected, product_id, &license_key,
                                        machine_code, floating_time_interval > 0);
   if (raw && signed_response) { signed_response->swap(response); }

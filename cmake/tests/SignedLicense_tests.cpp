@@ -151,6 +151,10 @@ const std::string key_fields = R"({"ProductId":42,"Key":"AbC","Created":1,"Perio
     R"("TrialActivation":false,"ID":394,)"
     R"("F1":true,"F2":false,"F3":false,"F4":false,"F5":false,"F6":false,"F7":false,"F8":false,)";
 
+const std::string unlimited_with_history = key_fields +
+    R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,)"
+    R"("ActivatedMachines":[{"Mid":"A","Time":1},{"Mid":"B","Time":2}]})";
+
 #ifdef CRYPTOLENS_TEST_NATIVE_RSA
 // Use the platform RSA verifier and the normal validators. Only the HTTP request is simulated.
 #ifdef _WIN32
@@ -266,7 +270,7 @@ void exercise_legacy_rsa()
 
   // The publisher removed a two-device limit. The current device is a third one.
   const auto old_devices = R"("Block":false,"ActivatedMachines":[{"Mid":"A","Time":1},{"Mid":"B","Time":2}]})";
-  http.response = signer.sign(fields + R"("MaxNoOfMachines":0,)" + old_devices);
+  http.response = signer.sign(unlimited_with_history);
   auto third = sdk.activate(error, "token", 42, "abc");
   require(third && !error, "Legacy RSA allows a new device after removing the limit");
   require(sdk.activate_floating(error, "token", 42, "abc", 120) && !error,
@@ -468,11 +472,20 @@ void exercise_public_key()
     } else {
       require(!checked && error, "An ambiguous RSA GetKey response is not proof of activation");
       error.reset(api);
-      http.response = signer->sign(key_fields +
-          R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Other","Time":1}]})");
-      require(!sdk.activate(error, "token", 42, "abc") && error,
-              "RSA configured with set_public_key still checks old registrations by default");
+      http.response = signer->sign(unlimited_with_history);
+      auto third = sdk.activate(error, "token", 42, "abc");
+      require(third && !error, "RSA set_public_key accepts old registrations online");
+      require(sdk.activate_raw(error, "token", 42, "abc") && !error, "Raw RSA activation accepts old registrations");
+      require(sdk.activate_floating(error, "token", 42, "abc", 120) && !error,
+              "Old device registrations are not floating leases");
+      require(!sdk.make_license_key(error, third->to_string(), 42, "abc") && error,
+              "Online activation must not enable offline trust on the handle");
       error.reset(api);
+
+      sdk.require_machine_match = true;
+      require(!sdk.activate(error, "token", 42, "abc") && error, "An explicit device match remains mandatory");
+      error.reset(api);
+      sdk.require_machine_match = false;
     }
     sdk.trust_zero_machine_limit = true;
     require(sdk.make_license_key(error, inspected->to_string(), 42, "abc") && !error,
@@ -723,17 +736,26 @@ void exercise(bool ml)
   if (!ml) {
     require(!load(saved, "Other") && error, "A hidden RSA limit must not override a registration");
   }
-  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,"ActivatedMachines":[{"Mid":"Other","Time":1}]})");
+
+  // Devices A and B remain listed after the publisher removes the limit.
+  handler.response = signer.sign(unlimited_with_history);
+  error.reset(api);
+  auto third = devolens::Key::Activate(error, handler, "token", options.public_key, 42, "abc", "C");
+  require(third && !error && !third->check().is_on_right_machine("C"),
+          "Unlimited activation succeeds without adding C to the signed registrations");
+  auto with_options = cl::Key::Activate(error, handler, "token", options, 42, "abc", "C");
+  require(with_options && !error && !options.trust_zero_machine_limit,
+          "Key::Activate accepts old registrations without changing the caller's options");
+  require(activate(120) && !error, "Old registrations do not require a new floating seat");
+  require(activate(0) && !error, "Hosted activation accepts an unlimited license with old registrations");
   if (!ml) {
-    require(!activate(0) && error, "An ambiguous RSA limit still requires a matching device");
-    require(!activate(0, "") && error && !load(handler.response, "") && error,
-            "An empty machine code cannot override a restricted RSA registration");
+    require(!load(saved, "Device") && error && !load(with_options->to_string(), "C") && error,
+            "The same RSA response and its saved file still require a matching device offline");
+    require(activate(0, "") && !error && !load(saved, "") && error,
+            "An unlimited online activation with an empty ID cannot grant offline RSA access");
     options.trust_zero_machine_limit = true;
   }
-  error.reset(api);
-  auto with_options = cl::Key::Activate(error, handler, "token", options, 42, "abc", "Device");
-  require(with_options && !error && load(with_options->to_string(), "Device"),
-          "Key::Activate can use a trusted zero limit with old registrations");
+  require(load(with_options->to_string(), "C") && !error, "A confirmed zero permits offline use on C");
   options.require_machine_match = true;
   require(!cl::Key::Activate(error, handler, "token", options, 42, "abc", "Device") && error,
           "A mandatory device match takes priority in Key::Activate");
@@ -742,7 +764,7 @@ void exercise(bool ml)
           "A confirmed unlimited license can retain old registrations");
   require(activate(0, "") && load(saved, "") && !error,
           "A trusted zero allows an empty ID even with old registrations");
-  require(activate(120) && !error, "Old registrations do not require a new floating seat");
+
   options.require_machine_match = true;
   require(!activate(0) && error && !load(saved, "Device") && error,
           "Explicit registration requirements take precedence over a trusted limit");
@@ -766,8 +788,9 @@ void exercise(bool ml)
   require(activate(0) && load(saved, "Device") && !error, "An unrelated seat cannot block ordinary activation");
   require(!activate(120) && error && !load(saved, "Device", 120) && error, "Floating use still needs its own seat");
   options.trust_zero_machine_limit = false;
+  require(activate(0) && !error, "An unrelated floating seat cannot block ordinary hosted activation");
   if (!ml) {
-    require(!activate(0) && error && !load(saved, "Device") && error, "A hidden RSA limit cannot ignore a seat");
+    require(!load(saved, "Device") && error, "A zero RSA limit cannot override a different seat offline");
   }
   options.server_url = "https://licenses.internal";
   require(!activate(0) && error && !load(handler.response, "Device") && error, "Local seats remain mandatory");
