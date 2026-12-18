@@ -30,6 +30,7 @@ optional<LicenseKey> Key::Activate(
   RequestHandler_WinHTTP transport(error);
 #else
   RequestHandler_curl transport(error);
+  transport.set_timeout(error, 30000L);
 #endif
   return Activate(error, transport, token, options, product_id, license_key, machine_code);
 }

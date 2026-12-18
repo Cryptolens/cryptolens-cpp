@@ -42,7 +42,9 @@ for the include and linker settings.
 
 Let's say you've enabled Feature 1 for customers who purchased the Pro version of your application. The code below shows how to activate a license and check if the customer has access to this feature.
 
-First, copy your RSA public key from [Account Security](https://app.cryptolens.io/Security#license-signing-keys). The part between `<Modulus>` and `</Modulus>` goes into `set_modulus_base64`. Do the same for `<Exponent>` and `set_exponent_base64`. In our example the exponent is `AQAB`. Please use the value in your own key.
+Copy your RSA public key from [Account Security](https://app.cryptolens.io/Security#license-signing-keys). Pass the value between `<Modulus>` and `</Modulus>` to `set_modulus_base64`.
+
+The two calls below use `AQAB` (65537) on Windows CryptoAPI and OpenSSL 3. On these platforms, `set_exponent_base64` has no effect. If your key uses a different exponent, pass the full XML key to [`Key::Activate`](../README.md#activate-a-license).
 
 ```cpp
 #include <cryptolens/core.hpp>
