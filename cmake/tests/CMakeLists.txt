@@ -11,8 +11,8 @@ add_test (
 )
 
 # Exercise the original and unified RSA APIs in both builds. Windows signs fixtures with
-# CryptoAPI. On Unix the test signer uses EVP_DigestSign (OpenSSL 1.1.1+).
-if (WIN32 OR (CURL_FOUND AND OpenSSL_FOUND AND NOT OPENSSL_VERSION VERSION_LESS "1.1.1"))
+# CryptoAPI. The Unix test signer also supports the pre-1.1 EVP API.
+if (WIN32 OR (CURL_FOUND AND OPENSSL_FOUND AND NOT OPENSSL_VERSION VERSION_LESS "1.0.0"))
   add_executable(cryptolens_legacy_rsa_tests LegacyRsa_tests.cpp)
   target_compile_definitions(cryptolens_legacy_rsa_tests PRIVATE CRYPTOLENS_TEST_NATIVE_RSA)
   target_link_libraries(cryptolens_legacy_rsa_tests PRIVATE cryptolens)

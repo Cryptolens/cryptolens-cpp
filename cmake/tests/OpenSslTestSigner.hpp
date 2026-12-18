@@ -65,15 +65,26 @@ struct Signer {
     std::string payload = ml ? "{\"format\":\"MLDsaV1\",\"algorithm\":\"ML-DSA-44\",\"keyId\":\""
         + key_id + "\",\"license\":" + license + "}" : license;
     auto bytes = reinterpret_cast<const unsigned char*>(payload.data());
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_destroy)> ctx(EVP_MD_CTX_create(), EVP_MD_CTX_destroy);
+#else
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+#endif
     require(ctx && EVP_DigestSignInit(ctx.get(), nullptr, ml ? nullptr : EVP_sha256(),
                                      nullptr, key.get()) == 1, "Signing initialization failed");
     std::size_t length = 0;
+#if OPENSSL_VERSION_NUMBER < 0x10101000L
+    require(EVP_DigestSignUpdate(ctx.get(), bytes, payload.size()) == 1 &&
+            EVP_DigestSignFinal(ctx.get(), nullptr, &length) == 1 && length > 0, "RSA signing failed");
+    std::vector<unsigned char> signature(length);
+    require(EVP_DigestSignFinal(ctx.get(), signature.data(), &length) == 1, "Signing failed");
+#else
     require(EVP_DigestSign(ctx.get(), nullptr, &length, bytes, payload.size()) == 1 && length > 0,
             "Missing signature length");
     std::vector<unsigned char> signature(length);
     require(EVP_DigestSign(ctx.get(), signature.data(), &length, bytes, payload.size()) == 1,
             "Signing failed");
+#endif
     if (corrupt) { signature[0] ^= 1; }
     std::string field = ml ? "signedPayload" : "licenseKey";
     return "{\"result\":0,\"" + field + "\":\"" + base64(bytes, payload.size()) +
@@ -88,6 +99,10 @@ std::string rsa_modulus(Signer const& signer)
   BIGNUM* n = nullptr;
   require(EVP_PKEY_get_bn_param(signer.key.get(), "n", &n) == 1, "Missing RSA modulus");
   std::unique_ptr<BIGNUM, decltype(&BN_free)> modulus(n, BN_free);
+#elif OPENSSL_VERSION_NUMBER < 0x10100000L
+  std::unique_ptr<RSA, decltype(&RSA_free)> rsa(EVP_PKEY_get1_RSA(signer.key.get()), RSA_free);
+  require(rsa && rsa->n, "Missing RSA modulus");
+  const BIGNUM* n = rsa->n;
 #else
   auto rsa = EVP_PKEY_get0_RSA(signer.key.get());
   require(rsa != nullptr, "Missing RSA key");

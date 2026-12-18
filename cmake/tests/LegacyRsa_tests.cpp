@@ -112,10 +112,12 @@ void exercise_rsa_api(const TestSigner& signer, const std::string& modulus, cons
   sdk.machine_code_computer.set_machine_code(error, "Device");
   http.response = signer.sign(claims);
 
+#ifdef CRYPTOLENS_HAS_DEFAULT_TRANSPORT
   // Link the real platform overload without making an HTTP request.
   require(!devolens::Key::Activate(error, "token", "invalid", 42, "abc", "Device") && error,
           "Default Key::Activate validates keys before sending a request");
   error.reset();
+#endif
   auto license = devolens::Key::Activate(error, http, "token", xml, 42, "abc", "Device");
   require(license && !error && license->get_f1() && http.model_version == "3" && http.format.empty(),
           "Key::Activate uses signed RSA model 3");
