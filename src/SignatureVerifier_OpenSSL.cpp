@@ -166,7 +166,7 @@ SignatureVerifier_OpenSSL::set_modulus_base64_(basic_Error & e, std::string cons
   if (this->rsa == NULL) { e.set(api::main(), errors::Subsystem::SignatureVerifier, RSA_NULL); return; }
 
   optional<std::vector<unsigned char>> modulus = ::cryptolens_io::v20190401::internal::b64_decode(modulus_base64);
-  if (!modulus) { e.set(api::main(), errors::Subsystem::Base64); return; }
+  if (!modulus || modulus->empty()) { e.set(api::main(), errors::Subsystem::Base64); return; }
 
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
   BIGNUM * n = BN_bin2bn((unsigned char*)modulus->data(),  modulus->size(),  this->rsa->n);
@@ -203,7 +203,7 @@ SignatureVerifier_OpenSSL::set_exponent_base64_(basic_Error & e, std::string con
   if (this->rsa == NULL) { e.set(api::main(), errors::Subsystem::SignatureVerifier, RSA_NULL); return; }
 
   optional<std::vector<unsigned char>> exponent = ::cryptolens_io::v20190401::internal::b64_decode(exponent_base64);
-  if (!exponent) { e.set(api::main(), errors::Subsystem::Base64); return; }
+  if (!exponent || exponent->empty()) { e.set(api::main(), errors::Subsystem::Base64); return; }
 
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
   BIGNUM * exp = BN_bin2bn(exponent->data(), exponent->size(), this->rsa->e);

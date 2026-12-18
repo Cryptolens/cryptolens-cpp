@@ -90,6 +90,14 @@ const std::string previous_seats =
 const std::string unlimited_with_previous_seats = key_fields +
     R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,)" + previous_seats;
 
+const std::string overdraft_seat =
+    R"("ActivatedMachines":[{"Mid":"floating-overdraft:Device","Time":1,"FloatingExpires":4102444800}]})";
+const std::string unlimited_with_overdraft = key_fields +
+    R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,)" + overdraft_seat;
+const std::string expired_overdraft = key_fields +
+    R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,)"
+    R"("ActivatedMachines":[{"Mid":"floating-overdraft:Device","Time":1,"FloatingExpires":1}]})";
+
 #ifdef CRYPTOLENS_TEST_NATIVE_RSA
 // Use the platform RSA verifier and the normal validators. Only the HTTP request is simulated.
 #ifdef _WIN32

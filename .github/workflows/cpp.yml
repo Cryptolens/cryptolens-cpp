@@ -53,3 +53,24 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+  legacy-openssl:
+    name: Legacy RSA (OpenSSL 1.1.1)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # AlmaLinux 8 packages the pre-3.0 verifier's OpenSSL version.
+    container: almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
+    steps:
+      - name: Install legacy RSA build dependencies
+        run: |
+          dnf -y --allowerasing install cmake gcc-c++ git libcurl-devel make openssl-devel
+          rpm -q openssl-devel | grep '^openssl-devel-1\.1\.1'
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Build and test the legacy OpenSSL verifier
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCRYPTOLENS_BUILD_TESTS=ON
+          cmake --build build --parallel 2 --target cryptolens_legacy_rsa_tests
+          ctest --test-dir build -R '^cryptolens_legacy_rsa_tests$' --output-on-failure --no-tests=error

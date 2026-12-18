@@ -27,13 +27,16 @@ public:
     auto const& maxnoofmachines = license_key_information.get_maxnoofmachines();
     bool unlimited = !env.require_machine_match() && maxnoofmachines && *maxnoofmachines == 0;
     if (machines) {
-      auto expected = floating ? "floating:" + expected_machine_code : expected_machine_code;
+      const bool allow_overdraft = unlimited && env.trust_zero_machine_limit() &&
+                                   env.source() == internal::ActivationSource::Hosted;
       for (auto const& machine : *machines) {
+        const auto& mid = machine.get_mid();
+        const bool matches = internal::matches_machine(mid, expected_machine_code, floating, allow_overdraft);
         if (!env.trust_zero_machine_limit() ||
-            internal::requires_lease_check(machine.get_mid(), expected_machine_code, floating, env.source())) {
+            internal::requires_lease_check(mid, matches, floating, env.source())) {
           unlimited = false;
         }
-        if (machine.get_mid() == expected && machine.is_active()) {
+        if (matches && machine.is_active()) {
           return;
         }
       }

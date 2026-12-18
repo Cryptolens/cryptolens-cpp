@@ -203,6 +203,20 @@ void exercise_legacy_rsa()
           "Requiring a seat still takes priority");
   error.reset(api);
   sdk.require_machine_match = false;
+  http.response = signer.sign(unlimited_with_overdraft);
+  auto overdraft = sdk.activate_floating(error, "token", 42, "abc", 120);
+  require(overdraft && !error && overdraft->check().is_on_right_machine("floating-overdraft:Device"),
+          "A current overdraft lease must not block hosted activation after removing the limit");
+  sdk.trust_zero_machine_limit = true;
+  require(!sdk.make_license_key(error, overdraft->to_string(), 42, "abc", 120) && error,
+          "The hosted overdraft exception does not apply to a saved file");
+  sdk.trust_zero_machine_limit = false;
+  error.reset(api);
+  http.response = signer.sign(expired_overdraft);
+  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error,
+          "An expired overdraft lease cannot authorize its device");
+  error.reset(api);
+
   http.response = signer.sign(fields + R"("Block":false,"MaxNoOfMachines":2,)" + previous_seats);
   require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error,
           "A positive limit still requires the requesting computer's seat");
@@ -263,9 +277,16 @@ void exercise_legacy_rsa()
         error, sdk.response_parser, sdk.signature_verifier, response);
     require(!result && error, "Legacy failures return an empty optional");
   }
-  error.reset(api);
-  sdk.signature_verifier.set_modulus_base64(error, "");
-  require(static_cast<bool>(error), "Empty RSA modulus");
+  for (const auto& empty : {"", " \t\r\n"}) {
+    error.reset(api);
+    sdk.signature_verifier.set_modulus_base64(error, empty);
+    require(error && error.get_subsystem(api) == cl::errors::Subsystem::Base64, "Empty RSA modulus");
+#ifndef _WIN32
+    error.reset(api);
+    sdk.signature_verifier.set_public_key_base64(error, modulus, empty);
+    require(error && error.get_subsystem(api) == cl::errors::Subsystem::Base64, "Empty RSA exponent");
+#endif
+  }
 }
 
 } // namespace

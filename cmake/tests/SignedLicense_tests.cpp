@@ -141,6 +141,14 @@ void exercise_public_key()
     error.reset(api);
     sdk.require_machine_match = false;
 
+    http.response = signer->sign(unlimited_with_overdraft);
+    require(sdk.activate_floating(error, "token", 42, "abc", 120) && !error,
+            "The handle accepts its own active overdraft seat after removing the limit");
+    http.response = signer->sign(expired_overdraft);
+    require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error,
+            "The handle still rejects an expired overdraft seat");
+    error.reset(api);
+
     sdk.machine_code_computer.set_machine_code(error, "");
     http.response = signer->sign(key_fields + R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0})");
     require(sdk.activate(error, "token", 42, "abc") && !error, "Unlimited activation without a device");
@@ -484,6 +492,28 @@ void exercise(bool ml)
       R"({"Mid":"floating:Lab:C","Time":1,"FloatingExpires":1}]})");
   require(!activate(120, "Lab:C") && error, "An unrelated lease cannot revive this device's expired lease");
   require(activate(120, "Lab:D") && !error, "Compare the complete machine code after the floating prefix");
+  handler.response = signer.sign(unlimited_with_overdraft);
+  require(activate(120) && !error, "A matching active overdraft seat can remain after removing the limit");
+  options.trust_zero_machine_limit = true;
+  require(!load(saved, "Device", 120) && error, "Offline seat matching remains unchanged");
+  options.require_machine_match = true;
+  require(!activate(120) && error, "Explicit seat matching still requires a regular seat");
+  options.require_machine_match = false;
+  options.server_url = "https://licenses.internal";
+  require(!activate(120) && error, "Local assignments still require a regular seat");
+  options.server_url = hosted_url;
+  options.trust_zero_machine_limit = false;
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":1,)" + overdraft_seat);
+  require(!activate(120) && error, "A positive limit still requires a regular seat");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,)" + overdraft_seat);
+  require(!activate(120) && error, "An omitted limit cannot enable an overdraft seat");
+  handler.response = signer.sign(expired_overdraft);
+  require(!activate(120) && error && activate(120, "Other") && !error,
+          "An expired overdraft lease affects only its own device on an unlimited license");
+  handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":0,)"
+      R"("ActivatedMachines":[{"Mid":"floating-overdraft:Lab:C","Time":1}]})");
+  require(!activate(120, "Lab:C") && error, "An overdraft seat needs a signed expiry and the full device ID");
+
   handler.response = signer.sign(identity + R"("Expires":4102444800,"MaxNoOfMachines":2,)" + previous_seats);
   require(!activate(120) && error, "A positive limit still requires the requesting device's seat");
   handler.response = signer.sign(identity + R"("Expires":4102444800,)" + previous_seats);

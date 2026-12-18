@@ -152,7 +152,8 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
   auto limit = license["MaxNoOfMachines"];
   bool unlimited = detail::permits_unlimited_devices(options) &&
                    limit.is<int>() && limit.as<int>() == 0;
-  auto expected = floating ? "floating:" + machine_code : machine_code;
+  const bool allow_overdraft = unlimited && trust_limit &&
+                               source == v20190401::internal::ActivationSource::Hosted;
 
   for (auto machine : machines.as<ArduinoJson::JsonArrayConst>()) {
     // A restricted response may have a null entry before the floating seat.
@@ -169,11 +170,12 @@ bool valid_activation(basic_Error& error, ArduinoJson::JsonVariantConst license,
     }
 
     auto mid = machine["Mid"].as<std::string>();
-    if (!trust_limit || v20190401::internal::requires_lease_check(mid, machine_code, floating, source)) {
+    const bool matches = v20190401::internal::matches_machine(mid, machine_code, floating, allow_overdraft);
+    if (!trust_limit || v20190401::internal::requires_lease_check(mid, matches, floating, source)) {
       unlimited = false;
     }
     // A blank historical registration is never evidence of a device match.
-    if (machine_code.empty() || mid != expected) { continue; }
+    if (machine_code.empty() || !matches) { continue; }
     if (!v20190401::internal::is_floating_machine(mid)) { return true; }
 
     auto lease = machine["FloatingExpires"];
