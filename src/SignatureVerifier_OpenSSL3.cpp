@@ -251,7 +251,7 @@ const
   if (this->pkey_ == NULL) { e.set(api::main(), errors::Subsystem::SignatureVerifier, RSA_NULL); return false; }
 
   optional<std::vector<unsigned char>> sig = ::cryptolens_io::v20190401::internal::b64_decode(signature_base64);
-  if (!sig) { e.set(api::main(), errors::Subsystem::Base64); return false; }
+  if (!sig || sig->empty()) { e.set(api::main(), errors::Subsystem::Base64); return false; }
 
   verify(e, this->pkey_, message, *sig);
   if (e) { return false; }

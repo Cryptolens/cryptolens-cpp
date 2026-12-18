@@ -97,7 +97,7 @@
       <WarningLevel>Level3</WarningLevel>
       <Optimization>Disabled</Optimization>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CRYPTOLENS_HAS_LICENSE_VERIFIER;CRYPTOLENS_HAS_DEFAULT_TRANSPORT;WIN32;_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalIncludeDirectories>..\include\cryptolens;..\third_party\ArduinoJson7</AdditionalIncludeDirectories>
     </ClCompile>
@@ -112,7 +112,7 @@
       <WarningLevel>Level3</WarningLevel>
       <Optimization>Disabled</Optimization>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CRYPTOLENS_HAS_LICENSE_VERIFIER;CRYPTOLENS_HAS_DEFAULT_TRANSPORT;_DEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalIncludeDirectories>..\include\cryptolens;..\third_party\ArduinoJson7</AdditionalIncludeDirectories>
     </ClCompile>
@@ -129,7 +129,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CRYPTOLENS_HAS_LICENSE_VERIFIER;CRYPTOLENS_HAS_DEFAULT_TRANSPORT;WIN32;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalIncludeDirectories>..\include\cryptolens;..\third_party\ArduinoJson7</AdditionalIncludeDirectories>
     </ClCompile>
@@ -148,7 +148,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>CRYPTOLENS_HAS_LICENSE_VERIFIER;CRYPTOLENS_HAS_DEFAULT_TRANSPORT;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalIncludeDirectories>..\include\cryptolens;..\third_party\ArduinoJson7</AdditionalIncludeDirectories>
     </ClCompile>
@@ -164,6 +164,8 @@
     <ClCompile Include="..\src\basic_SKM.cpp" />
     <ClCompile Include="..\src\cryptolens_internals.cpp" />
     <ClCompile Include="..\src\DataObject.cpp" />
+    <ClCompile Include="..\src\Key.cpp" />
+    <ClCompile Include="..\src\LicenseServerMlDsa.cpp" />
     <ClCompile Include="..\src\LicenseKey.cpp" />
     <ClCompile Include="..\src\LicenseKeyChecker.cpp" />
     <ClCompile Include="..\src\LicenseKeyInformation.cpp" />
@@ -188,6 +190,11 @@
     <ClInclude Include="..\include\cryptolens\Customer.hpp" />
     <ClInclude Include="..\include\cryptolens\DataObject.hpp" />
     <ClInclude Include="..\include\cryptolens\Error.hpp" />
+    <ClInclude Include="..\include\cryptolens\Key.hpp" />
+    <ClInclude Include="..\include\cryptolens\LicenseServerMlDsa.hpp" />
+    <ClInclude Include="..\include\devolens\Key.hpp" />
+    <ClInclude Include="..\include\devolens\Client.hpp" />
+    <ClInclude Include="..\src\RsaPublicKey.hpp" />
     <ClInclude Include="..\include\cryptolens\LicenseKey.hpp" />
     <ClInclude Include="..\include\cryptolens\LicenseKeyChecker.hpp" />
     <ClInclude Include="..\include\cryptolens\LicenseKeyInformation.hpp" />

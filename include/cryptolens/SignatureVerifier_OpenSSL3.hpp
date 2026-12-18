@@ -13,6 +13,8 @@ namespace cryptolens_io {
 
 namespace v20190401 {
 
+namespace internal { struct RsaPublicKey; }
+
 /**
  * A signature verifier used by the library for checking the cryptographic
  * signatures return by the Cryptolens Web API and thus makes sure
@@ -42,6 +44,7 @@ public:
   bool verify_message(basic_Error & e, std::vector<unsigned char> const& message, std::string const& signature_base64) const;
 
 private:
+  friend struct internal::RsaPublicKey;
   EVP_PKEY *pkey_;
 
   void set_public_key_base64_(basic_Error & e, std::string const& modulus_base64, std::string const& exponent_base64);

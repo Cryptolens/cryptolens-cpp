@@ -10,7 +10,7 @@ add_test (
   COMMAND cryptolens_response_parser_tests
 )
 
-# Exercise the original public API in both builds. Windows signs fixtures with
+# Exercise the original and unified RSA APIs in both builds. Windows signs fixtures with
 # CryptoAPI. On Unix the test signer uses EVP_DigestSign (OpenSSL 1.1.1+).
 if (WIN32 OR (CURL_FOUND AND OpenSSL_FOUND AND NOT OPENSSL_VERSION VERSION_LESS "1.1.1"))
   add_executable(cryptolens_legacy_rsa_tests LegacyRsa_tests.cpp)

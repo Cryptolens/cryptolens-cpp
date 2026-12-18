@@ -47,6 +47,7 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           -DCRYPTOLENS_BUILD_TESTS=ON
           -DCRYPTOLENS_ENABLE_ML_DSA=${{ matrix.ml_dsa }}
+          ${{ matrix.os == 'windows-2025' && matrix.ml_dsa == 'OFF' && '-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON' || '' }}
 
       - name: Build
         run: cmake --build build --config Release --parallel 2
@@ -55,7 +56,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
   legacy-openssl:
-    name: Legacy RSA (OpenSSL 1.1.1)
+    name: RSA (C++11, OpenSSL 1.1.1)
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     # AlmaLinux 8 packages the pre-3.0 verifier's OpenSSL version.
@@ -69,8 +70,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build and test the legacy OpenSSL verifier
+      - name: Test both RSA interfaces with the older OpenSSL verifier
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCRYPTOLENS_BUILD_TESTS=ON
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=11 -DCMAKE_CXX_STANDARD_REQUIRED=ON -DCMAKE_CXX_EXTENSIONS=OFF -DCRYPTOLENS_BUILD_TESTS=ON
           cmake --build build --parallel 2 --target cryptolens_legacy_rsa_tests
           ctest --test-dir build -R '^cryptolens_legacy_rsa_tests$' --output-on-failure --no-tests=error

@@ -113,7 +113,7 @@ SignatureVerifier_CryptoAPI::set_modulus_base64(basic_Error & e, std::string con
 }
 
 void
-SignatureVerifier_CryptoAPI::set_modulus_base64_(basic_Error & e, std::string const& modulus_base64)
+SignatureVerifier_CryptoAPI::set_modulus_base64_(basic_Error & e, std::string const& modulus_base64, DWORD exponent)
 {
   using namespace errors;
   constexpr size_t DWORD_MAX = 0xFFFFFFFF;
@@ -146,7 +146,7 @@ SignatureVerifier_CryptoAPI::set_modulus_base64_(basic_Error & e, std::string co
   RSAPUBKEY *rsapubkey = (RSAPUBKEY *)(pbKeyBlob.get() + sizeof(BLOBHEADER));
   rsapubkey->magic = 0x31415352;
   rsapubkey->bitlen = (DWORD)(modulus->size() * 8);
-  rsapubkey->pubexp = 65537;
+  rsapubkey->pubexp = exponent;
 
   memcpy( pbKeyBlob.get() + sizeof(BLOBHEADER) + sizeof(RSAPUBKEY)
         , (const char *)modulus->data()

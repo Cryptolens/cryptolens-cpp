@@ -16,7 +16,7 @@
 #include "LicenseKeyInformation.hpp"
 #include "Message.hpp"
 #include "RawLicenseKey.hpp"
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
 #include "LicenseServerMlDsa.hpp"
 #endif
 
@@ -281,7 +281,7 @@ public:
   , activate_validator(e), get_key_validator(e)
   { }
 
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
   // Set a trusted RSA or ML-DSA-44 key once. An invalid replacement must never
   // leave the previous public key (or a legacy RSA verifier) in use.
   void set_public_key(basic_Error& e, std::string const& public_key)
@@ -416,7 +416,7 @@ public:
   typename Configuration::template GetKeyValidator<internal::GetKeyEnvironment> get_key_validator;
 
 private:
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
   optional<latest::LicenseOptions> signing_;
 
   latest::LicenseOptions signing_options() const
@@ -442,7 +442,7 @@ private:
 
   bool trusted_machine_limit() const
   {
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
     if (signing_ && signing_->signature_algorithm == latest::LicenseSignatureAlgorithm::MlDsa44) {
       return true; // Hidden ML-DSA machine limits are omitted, never encoded as zero.
     }
@@ -756,7 +756,7 @@ basic_Cryptolens<Configuration>::activate_
 {
   if (e) { return nullopt; }
 
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
   if (signing_) {
     return latest::detail::request_signed_license(e, request_handler, signing_options(), token,
         product_id, key, &machine_code, 0, nullptr, fields_to_return, friendly_name);
@@ -843,7 +843,7 @@ basic_Cryptolens<Configuration>::activate_floating_
     return nullopt;
   }
 
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
   if (signing_) {
     return latest::detail::request_signed_license(e, request_handler, signing_options(), token,
         product_id, key, &machine_code, static_cast<int>(floating_time_interval), nullptr,
@@ -1004,7 +1004,7 @@ basic_Cryptolens<Configuration>::get_key_
   }
 
   optional<RawLicenseKey> raw_license_key;
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
   if (signing_) {
     raw_license_key = latest::detail::request_signed_license(e, request_handler, signing_options(),
         token, product_id, key, nullptr, 0, nullptr, fields_to_return);
@@ -1098,7 +1098,7 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error & e, std::string c
 {
   if (e) { return nullopt; }
 
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
   if (signing_) {
     auto raw = latest::detail::SignedLicenseReader::read(e, s, *signing_, 0, nullptr, nullptr, false);
     auto info = internal::parse_verified_license(e, response_parser, raw);
@@ -1170,7 +1170,7 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string co
     return nullopt;
   }
 
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
   auto license = signing_
       ? latest::load_configured_license(e, signing_options(), saved, product_id, key,
                                         machine, floating_time_interval)

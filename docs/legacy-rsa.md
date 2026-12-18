@@ -2,7 +2,7 @@
 
 If you already use `set_modulus_base64` and `set_exponent_base64` to specify your RSA public key, you can continue using the library as before. We've collected the examples for this version of `basic_Cryptolens` here. They work with the default build, without enabling ML-DSA-44.
 
-If you're just getting started, we recommend using [Key::Activate](../README.md#activate-a-license) instead. It lets you copy the entire public key in one go.
+If you're just getting started, we recommend using [Key::Activate](../README.md#activate-a-license) instead. It lets you copy the entire public key in one go. It works with the same RSA libraries as the examples on this page.
 
 - [Build the examples](#example-projects)
 - [Activate a license](#library-overview)
@@ -37,6 +37,8 @@ To use the library in your own project, add `add_subdirectory(cryptolens-cpp)` t
 
 See [adding the library to a Windows project](../tutorials/add-to-project-windows.md)
 for the include and linker settings.
+
+If you'd like to use `Key::Activate` or `sdk.set_public_key` with the supplied Visual Studio project, add `CRYPTOLENS_HAS_LICENSE_VERIFIER` and `CRYPTOLENS_HAS_DEFAULT_TRANSPORT` to your application's preprocessor definitions in all configurations. The CMake target sets these for you. Windows uses CryptoAPI for RSA in both cases.
 
 ## Library Overview
 
@@ -210,6 +212,6 @@ If you're updating the SDK, please rebuild both the library and your application
 
 If an existing registration has an empty machine code, the original activation methods can still match it. For new registrations, we recommend using a unique ID for each device. A machine code can't consist entirely of whitespace or contain a null character. The signed response needs to include `Block` (`true` or `false`).
 
-If you'd like to start using ML-DSA-44, follow the [CMake instructions](../README.md#rsa-and-ml-dsa-44) for OpenSSL 3.5 or later. You can then replace the two calls to `set_modulus_base64` and `set_exponent_base64` with `sdk.set_public_key(error, publicKey)`. You can keep calling `sdk.activate` and `sdk.activate_floating` as before.
+To use your full RSA public key, replace the two calls to `set_modulus_base64` and `set_exponent_base64` with `sdk.set_public_key(error, publicKey)`. You can keep calling `sdk.activate` and `sdk.activate_floating` as before. You only need OpenSSL 3.5 or later if you want to [enable ML-DSA-44](../README.md#using-ml-dsa-44-optional).
 
 Please make sure your access token allows the API to return `Key`. With `set_public_key`, you can leave the machine code empty only for a regular activation of an unlimited license. Keep your RSA public key if you still need to verify existing RSA files.

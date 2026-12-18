@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
+#ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
 #include "LicenseServerMlDsa.hpp"
 
 namespace cryptolens_io {

@@ -1,3 +1,4 @@
+#include <devolens/Client.hpp>
 #include "LicenseTestSupport.hpp"
 
 #include <iostream>
@@ -59,6 +60,23 @@ struct WindowsRsaSigner {
     return base64(blob.data() + offset, length - offset);
   }
 
+  std::string pem() const
+  {
+    DWORD size = 0;
+    require(CryptExportPublicKeyInfo(provider, AT_SIGNATURE, X509_ASN_ENCODING, nullptr, &size),
+            "Size of public key info");
+    std::vector<BYTE> storage(size);
+    auto info = reinterpret_cast<CERT_PUBLIC_KEY_INFO*>(storage.data());
+    require(CryptExportPublicKeyInfo(provider, AT_SIGNATURE, X509_ASN_ENCODING, info, &size),
+            "Export public key info");
+    require(CryptEncodeObject(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, info, nullptr, &size),
+            "Size of DER public key");
+    std::vector<BYTE> der(size);
+    require(CryptEncodeObject(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, info, der.data(), &size),
+            "Encode public key");
+    return "-----BEGIN PUBLIC KEY-----\n" + base64(der.data(), size) + "\n-----END PUBLIC KEY-----\n";
+  }
+
   std::string sign(const std::string& payload, bool corrupt = false) const
   {
     auto data = reinterpret_cast<const BYTE*>(payload.data());
@@ -79,14 +97,82 @@ struct WindowsRsaSigner {
 };
 #endif
 
+// Exercise both interfaces in the default build, including on machines
+// where the OpenSSL ML-DSA implementation is unavailable.
+template<class TestSigner>
+void exercise_rsa_api(const TestSigner& signer, const std::string& modulus, const std::string& pem)
+{
+  const auto xml = "<RSAKeyValue><Modulus>" + modulus +
+      "</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+  const auto claims = key_fields + R"("Block":false,"Expires":4891363200,"MaxNoOfMachines":1,)"
+      R"("ActivatedMachines":[{"Mid":"Device","Time":1}]})";
+  devolens::Error error;
+  cl::basic_Cryptolens<LegacyConfiguration> sdk(error);
+  auto& http = sdk.request_handler;
+  sdk.machine_code_computer.set_machine_code(error, "Device");
+  http.response = signer.sign(claims);
+
+  // Link the real platform overload without making an HTTP request.
+  require(!devolens::Key::Activate(error, "token", "invalid", 42, "abc", "Device") && error,
+          "Default Key::Activate validates keys before sending a request");
+  error.reset();
+  auto license = devolens::Key::Activate(error, http, "token", xml, 42, "abc", "Device");
+  require(license && !error && license->get_f1() && http.model_version == "3" && http.format.empty(),
+          "Key::Activate uses signed RSA model 3");
+  const auto saved = license->to_string();
+  devolens::LicenseOptions options;
+  options.public_key = pem;
+  require(devolens::load_configured_license(error, options, saved, 42, "ABC", "Device") && !error,
+          "A PEM public key verifies an activation made with RSA XML");
+  require(!devolens::load_configured_license(error, options, saved, 42, "abc", "Other") && error,
+          "Offline verification requires the registered device");
+  error.reset();
+
+  sdk.set_public_key(error, xml);
+  require(!error && sdk.activate(error, "token", 42, "abc") && sdk.get_key(error, "token", 42, "ABC") &&
+          sdk.make_license_key(error, saved, 42, "abc"), "RSA client activation, lookup and offline load");
+  require(!sdk.make_license_key(error, saved, 43, "abc") && error, "Reject a different product");
+  error.reset();
+  require(!sdk.make_license_key(error, saved, 42, "wrong") && error, "Reject a different license key");
+  error.reset();
+  http.response = signer.sign(claims, true);
+  require(!sdk.activate(error, "token", 42, "abc") && error, "Reject a damaged RSA signature");
+  error.reset();
+  http.response = signer.sign(unlimited_with_history);
+  require(sdk.activate(error, "token", 42, "abc") && !error, "Allow old registrations online");
+  require(!sdk.make_license_key(error, http.response, 42, "abc") && error,
+          "Do not trust a hidden machine limit offline");
+  error.reset();
+  http.response = signer.sign(unlimited_with_overdraft);
+  require(sdk.activate_floating(error, "token", 42, "abc", 120) && !error, "Valid floating lease");
+  http.response = signer.sign(expired_overdraft);
+  require(!sdk.activate_floating(error, "token", 42, "abc", 120) && error, "Expired floating lease");
+  error.reset();
+
+  const int calls = http.calls;
+  options.signature_algorithm = cl::LicenseSignatureAlgorithm::MlDsa44;
+  require(!devolens::Key::Activate(error, http, "token", options, 42, "abc", "Device") &&
+          error && http.calls == calls, "Never fall back to RSA when ML-DSA was requested");
+  error.reset();
+  std::string invalid = xml;
+  invalid.replace(invalid.find("<Exponent>AQAB") + 10, 4, "AQ==");
+  sdk.set_public_key(error, invalid);
+  require(static_cast<bool>(error), "Reject an invalid RSA exponent");
+  error.reset();
+  require(!sdk.activate(error, "token", 42, "abc") && error && http.calls == calls,
+          "Do not reuse the previous key after a failed replacement");
+}
+
 void exercise_legacy_rsa()
 {
 #ifdef _WIN32
   WindowsRsaSigner signer;
   const auto modulus = signer.modulus();
+  exercise_rsa_api(signer, modulus, signer.pem());
 #else
   Signer signer(false);
   const auto modulus = rsa_modulus(signer);
+  exercise_rsa_api(signer, modulus, signer.pem);
 #endif
   cl::basic_Error error;
   cl::api::main api;

@@ -4,10 +4,8 @@
 #include "basic_Error.hpp"
 #include "cryptolens_internals.hpp"
 #include "imports/std/optional"
-#ifdef CRYPTOLENS_ENABLE_ML_DSA
 #include "LicenseKey.hpp"
 #include "LicenseKeyChecker.hpp"
-#endif
 
 namespace cryptolens_io {
 namespace latest {
@@ -27,6 +25,8 @@ optional<std::string> verify_ml_dsa_activation_file(
     std::string const& trusted_publisher_key_pem,
     int product_id,
     std::string const& license_key);
+
+#endif
 
 enum class LicenseSignatureAlgorithm { Rsa, MlDsa44, Auto };
 
@@ -205,6 +205,7 @@ optional<LicenseKey> get_key_configured(
   return result;
 }
 
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
 // Activates a hosted license and returns a verified LicenseKey.
 template<typename RequestHandler>
 optional<LicenseKey> activate_hosted_ml_dsa_license(

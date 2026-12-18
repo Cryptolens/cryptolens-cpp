@@ -1,6 +1,6 @@
 # Devolens C++ SDK
 
-The easiest way to verify a license key in your C++ application is to use `Key::Activate`. You can use the same example for RSA and ML-DSA-44 by changing the public key.
+The easiest way to verify a license key in your C++ application is to use `Key::Activate`. If you use RSA, you can get started with the default build. On Windows, you don't need to install OpenSSL.
 
 > If you're already using `set_modulus_base64` and `set_exponent_base64`, you can continue using them as before. We've kept the examples for the original RSA implementation in a [separate guide](docs/legacy-rsa.md).
 
@@ -8,16 +8,18 @@ The easiest way to verify a license key in your C++ application is to use `Key::
 
 ## RSA and ML-DSA-44
 
-To run the example below, you'll need CMake and OpenSSL 3.5 or later. On Windows, the library uses WinHTTP. On Unix, please install the libcurl development files as well.
+### Getting started with RSA
 
-Please leave `CRYPTOLENS_ENABLE_ML_DSA=ON` in the build command even if you're using RSA. It enables both `Key::Activate` and `set_public_key`. If you're upgrading, rebuild the library and your application together.
+On Windows, the SDK uses CryptoAPI and WinHTTP, which are included in Windows. On Linux and macOS, you'll need the OpenSSL and libcurl development files. If you're already using the C++ SDK with RSA, you can keep your existing libraries. The default build doesn't require OpenSSL 3.5.
+
+The example below uses CMake and C++11. If you're upgrading, please rebuild the library and your application together. If you're using Visual Studio without CMake, see the [Visual Studio instructions](docs/legacy-rsa.md#visual-studio).
 
 Download the [C++ SDK](https://github.com/Cryptolens/cryptolens-cpp) into a folder called `cryptolens-cpp`. Next to this folder, create two files, `main.cpp` and `CMakeLists.txt`. Add the following to `CMakeLists.txt`.
 
 ```cmake
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.5)
 project(license_example LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 11)
 add_subdirectory(cryptolens-cpp)
 add_executable(license_example main.cpp)
 target_link_libraries(license_example PRIVATE cryptolens)
@@ -26,9 +28,22 @@ target_link_libraries(license_example PRIVATE cryptolens)
 Copy the [activation example below](#activate-a-license) into `main.cpp` and run the following commands from the same directory.
 
 ```sh
-cmake -S . -B build -DCRYPTOLENS_ENABLE_ML_DSA=ON
-cmake --build build --config Release
+mkdir build
+cd build
+cmake ..
+cmake --build . --config Release
 ```
+
+### Using ML-DSA-44 (optional)
+
+If you'd like to use ML-DSA-44, you'll need OpenSSL 3.5 or later, including on Windows. From the `build` folder, run the following commands.
+
+```sh
+cmake -DCRYPTOLENS_ENABLE_ML_DSA=ON ..
+cmake --build . --config Release
+```
+
+You can now use either RSA or ML-DSA-44 with the same code. Simply change the public key in the example below. If you supply an ML-DSA key to an RSA-only build, the SDK returns an error before contacting the server.
 
 ### Activate a License
 

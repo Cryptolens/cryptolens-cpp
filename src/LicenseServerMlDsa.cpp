@@ -6,12 +6,12 @@
 #include <fstream>
 #include <memory>
 #include <vector>
-#include <openssl/bn.h>
-#include <openssl/core_names.h>
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
 #include <openssl/evp.h>
-#include <openssl/param_build.h>
 #include <openssl/pem.h>
+#endif
 
+#include "RsaPublicKey.hpp"
 #include "ActivationData.hpp"
 #include "ResponseParser_ArduinoJson7.hpp"
 #include "base64.hpp"
@@ -24,6 +24,9 @@ namespace latest {
 
 namespace {
 
+using v20190401::internal::RsaPublicKey;
+
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
 std::string public_key_id(EVP_PKEY* key)
 {
   int der_size = i2d_PUBKEY(key, nullptr);
@@ -49,52 +52,12 @@ std::string public_key_id(EVP_PKEY* key)
 
 using SigningKey = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 
-// Accept the public-only RSAKeyValue exported by the dashboard. No general
-// XML processing or external references are needed for these two integers.
-SigningKey read_rsa_xml(std::string const& text)
-{
-  SigningKey invalid(nullptr, EVP_PKEY_free);
-  const std::string start = "<RSAKeyValue><Modulus>";
-  const std::string middle = "</Modulus><Exponent>";
-  const std::string end = "</Exponent></RSAKeyValue>";
-  auto split = text.find(middle);
-  if (text.compare(0, start.size(), start) != 0 || split == std::string::npos ||
-      text.size() < split + middle.size() + end.size() ||
-      text.compare(text.size() - end.size(), end.size(), end) != 0) { return invalid; }
-
-  auto offset = split + middle.size();
-  auto n = v20190401::internal::b64_decode(text.substr(start.size(), split - start.size()));
-  auto e = v20190401::internal::b64_decode(text.substr(offset, text.size() - end.size() - offset));
-  if (!n || n->empty() || !e || e->empty()) { return invalid; }
-
-  using Number = std::unique_ptr<BIGNUM, decltype(&BN_free)>;
-  Number modulus(BN_bin2bn(n->data(), static_cast<int>(n->size()), nullptr), BN_free);
-  Number exponent(BN_bin2bn(e->data(), static_cast<int>(e->size()), nullptr), BN_free);
-  std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> builder(
-      OSSL_PARAM_BLD_new(), OSSL_PARAM_BLD_free);
-  if (!modulus || !exponent || !builder ||
-      !OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_N, modulus.get()) ||
-      !OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_E, exponent.get())) { return invalid; }
-
-  std::unique_ptr<OSSL_PARAM, decltype(&OSSL_PARAM_free)> params(
-      OSSL_PARAM_BLD_to_param(builder.get()), OSSL_PARAM_free);
-  std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> context(
-      EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr), EVP_PKEY_CTX_free);
-  EVP_PKEY* key = nullptr;
-  if (!params || !context || EVP_PKEY_fromdata_init(context.get()) != 1 ||
-      EVP_PKEY_fromdata(context.get(), &key, EVP_PKEY_PUBLIC_KEY, params.get()) != 1) {
-    return invalid;
-  }
-  return SigningKey(key, EVP_PKEY_free);
-}
-
-SigningKey read_signing_key(std::string const& text, bool ml_dsa)
+SigningKey read_ml_dsa_key(std::string const& text)
 {
   if (text.empty() || text.size() > INT_MAX || text.find('\0') != std::string::npos) {
     return SigningKey(nullptr, EVP_PKEY_free);
   }
-  if (text.front() == '<') { return read_rsa_xml(text); }
-  if (!ml_dsa || text.find("-----BEGIN ") != std::string::npos) {
+  if (text.find("-----BEGIN ") != std::string::npos) {
     std::unique_ptr<BIO, decltype(&BIO_free)> bio(
         BIO_new_mem_buf(text.data(), static_cast<int>(text.size())), BIO_free);
     return SigningKey(bio ? PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr) : nullptr, EVP_PKEY_free);
@@ -107,6 +70,7 @@ SigningKey read_signing_key(std::string const& text, bool ml_dsa)
   if (first != der->data() + der->size()) { key.reset(); }
   return key;
 }
+#endif
 
 optional<RawLicenseKey> fail(basic_Error& error, int subsystem, int reason = 0)
 {
@@ -195,22 +159,23 @@ optional<LicenseSignatureAlgorithm> detail::select_algorithm(basic_Error& error,
                                                              LicenseOptions const& options)
 {
   auto const& text = options.public_key;
-  auto key = read_signing_key(text, true);
-  if (key) {
-    auto requested = options.signature_algorithm;
-    bool automatic = requested == LicenseSignatureAlgorithm::Auto;
-    if ((automatic || requested == LicenseSignatureAlgorithm::Rsa) &&
-        (text.front() == '<' || text.find("-----BEGIN ") != std::string::npos) &&
-        EVP_PKEY_is_a(key.get(), "RSA") == 1) {
-      std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> check(
-          EVP_PKEY_CTX_new(key.get(), nullptr), EVP_PKEY_CTX_free);
-      if (check && EVP_PKEY_public_check(check.get()) == 1) { return LicenseSignatureAlgorithm::Rsa; }
+  const auto requested = options.signature_algorithm;
+  const bool automatic = requested == LicenseSignatureAlgorithm::Auto;
+  if (automatic || requested == LicenseSignatureAlgorithm::Rsa) {
+    basic_Error local;
+    RsaPublicKey::Verifier verifier(local);
+    if (!local && RsaPublicKey::load(verifier, text)) {
+      return LicenseSignatureAlgorithm::Rsa;
     }
-    if ((automatic || requested == LicenseSignatureAlgorithm::MlDsa44) &&
-        EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) {
+  }
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  if (automatic || requested == LicenseSignatureAlgorithm::MlDsa44) {
+    auto key = read_ml_dsa_key(text);
+    if (key && EVP_PKEY_is_a(key.get(), "ML-DSA-44") == 1) {
       return LicenseSignatureAlgorithm::MlDsa44;
     }
   }
+#endif
   error.set(api::main(), errors::Subsystem::Main, errors::Main::INCORRECT_INPUT_PARAMETER);
   return nullopt;
 }
@@ -270,19 +235,33 @@ optional<RawLicenseKey> detail::SignedLicenseReader::read(basic_Error& error,
     return fail(error, Subsystem::Base64);
   }
   auto payload = v20190401::internal::b64_decode(payload_text);
-  auto signature = v20190401::internal::b64_decode(signature_text);
-  if (!payload || payload->empty() || !signature || signature->empty()) {
+  if (!payload || payload->empty() || signature_text.empty()) {
     return fail(error, Subsystem::Base64);
   }
 
-  auto key = read_signing_key(options.public_key, ml_dsa);
-  std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-  if (!key || !context || (ml_dsa && signature->size() != 2420) ||
-      EVP_PKEY_is_a(key.get(), ml_dsa ? "ML-DSA-44" : "RSA") != 1
-      || EVP_DigestVerifyInit(context.get(), nullptr, ml_dsa ? nullptr : EVP_sha256(), nullptr, key.get()) != 1
-      || EVP_DigestVerify(context.get(), signature->data(), signature->size(),
-                          payload->data(), payload->size()) != 1) {
-    return fail(error, Subsystem::SignatureVerifier);
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
+  std::string expected_key_id;
+  if (ml_dsa) {
+    auto key = read_ml_dsa_key(options.public_key);
+    auto signature = v20190401::internal::b64_decode(signature_text);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!key || !context || !signature || signature->size() != 2420 ||
+        EVP_PKEY_is_a(key.get(), "ML-DSA-44") != 1 ||
+        EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, key.get()) != 1 ||
+        EVP_DigestVerify(context.get(), signature->data(), signature->size(),
+                         payload->data(), payload->size()) != 1) {
+      return fail(error, Subsystem::SignatureVerifier);
+    }
+    expected_key_id = public_key_id(key.get());
+  } else
+#endif
+  {
+    RsaPublicKey::Verifier verifier(error);
+    if (options.signature_algorithm != LicenseSignatureAlgorithm::Rsa || error ||
+        !RsaPublicKey::load(verifier, options.public_key) ||
+        !verifier.verify_message(error, *payload, signature_text)) {
+      return fail(error, Subsystem::SignatureVerifier);
+    }
   }
 
   ArduinoJson::JsonDocument signed_payload;
@@ -290,15 +269,16 @@ optional<RawLicenseKey> detail::SignedLicenseReader::read(basic_Error& error,
     return fail(error, Subsystem::Json);
   }
 
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
   if (ml_dsa) {
-    auto id = public_key_id(key.get());
-    if (id.empty() || signed_payload["keyId"].as<std::string>() != id
+    if (expected_key_id.empty() || signed_payload["keyId"].as<std::string>() != expected_key_id
         || signed_payload["format"].as<std::string>() != "MLDsaV1"
         || signed_payload["algorithm"].as<std::string>() != "ML-DSA-44") {
       return fail(error, Subsystem::SignatureVerifier);
     }
   }
 
+#endif
   auto license = ml_dsa ? signed_payload["license"].as<ArduinoJson::JsonVariantConst>()
                         : signed_payload.as<ArduinoJson::JsonVariantConst>();
   if (!license["ProductId"].is<int>() || (license_key && license["ProductId"].as<int>() != product_id)) {
@@ -366,6 +346,7 @@ optional<LicenseKey> load_configured_license(basic_Error& error, LicenseOptions 
   return result;
 }
 
+#ifdef CRYPTOLENS_ENABLE_ML_DSA
 optional<std::string> verify_local_ml_dsa_license(std::string const& response_json,
     std::string const& trusted_public_key_pem, int product_id, std::string const& license_key)
 {
@@ -396,6 +377,8 @@ optional<std::string> verify_ml_dsa_activation_file(
 
   return verify_local_ml_dsa_license(json, trusted_publisher_key_pem, product_id, license_key);
 }
+
+#endif
 
 } // namespace latest
 } // namespace cryptolens_io
