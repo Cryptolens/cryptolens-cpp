@@ -555,8 +555,9 @@ With the configured API, node-locked licenses, floating requests and named assig
 require a nonempty ID. Both APIs reject whitespace-only codes and codes containing
 a null character.
 The access token needs permission to activate the license and return its key.
-If an existing RSA token hides the key, the original RSA API still works as before.
-The configured methods return `ACCESS_DENIED` if a signed RSA response omits the key.
+For a token that hides the key, original RSA activation and two-argument inspection
+still work. The configured methods and checked offline loading with an expected key
+return `ACCESS_DENIED` when the signed key is missing.
 
 Activation and offline loading check the product ID, license key, block status, expiry and
 machine registration. Both require a signed Boolean `Block` field. License keys ignore ASCII

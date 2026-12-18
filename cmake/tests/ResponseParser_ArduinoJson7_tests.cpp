@@ -125,6 +125,24 @@ void check_machine_registration()
   expect(!check_saved(missing), "Reject a missing saved lease expiry.");
 }
 
+void check_signed_identifiers()
+{
+  cryptolens::Error error;
+  cryptolens::ResponseParser_ArduinoJson7 parser(error);
+  auto data = license_json(R"("F5":true,"Key":"abc\u0000xyz","ID":4294967297,"GlobalId":4294967298,)");
+  auto license = parser.make_license_key_information_unsafe(error, data);
+  expect(license && !error && license->get_key() && *license->get_key() == std::string("abc\0xyz", 7),
+         "The signed key must retain its entire value.");
+  expect(license && !license->get_id() && !license->get_global_id(),
+         "Out-of-range IDs must not turn into other IDs.");
+
+  const std::string product = R"("ProductId":1)";
+  data.replace(data.find(product), product.size(), R"("ProductId":4294967297)");
+  error.reset();
+  expect(!parser.make_license_key_information_unsafe(error, data) && error,
+         "Reject a product ID that would wrap to another product.");
+}
+
 void check_timestamps_and_friendly_names()
 {
   cryptolens::Error error;
@@ -214,6 +232,7 @@ int main()
   expect(!error, "The WinHTTP request builder should work independently of COM.");
 #endif
   check_machine_registration();
+  check_signed_identifiers();
   check_timestamps_and_friendly_names();
   signed_integer_values_are_preserved();
   invalid_f5_is_rejected("", "A missing F5 field should be rejected.");

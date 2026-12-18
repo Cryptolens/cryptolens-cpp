@@ -1165,6 +1165,13 @@ basic_Cryptolens<Configuration>::make_license_key(basic_Error& e, std::string co
       : make_license_key(e, saved);
   if (e || !license) { return nullopt; }
 
+  // The legacy online validator permits restricted tokens that hide the key.
+  // A checked file load needs a signed key to compare with the caller's key.
+  if (!license->get_key()) {
+    e.set(api::main(), errors::Subsystem::Main, errors::Main::ACCESS_DENIED);
+    return nullopt;
+  }
+
   if (license->get_block()) {
     e.set(api::main(), errors::Subsystem::Main, errors::Main::KEY_BLOCKED);
     return nullopt;

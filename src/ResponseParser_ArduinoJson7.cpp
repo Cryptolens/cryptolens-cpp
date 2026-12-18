@@ -42,8 +42,14 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   if (!j.is<JsonObject>()) { e.set(api::main(), errors::Subsystem::Json); return nullopt; }
 
+  // IDs and the machine limit are stored as int. Never narrow a larger value
+  // into a different product ID or a zero (unlimited) machine limit.
+  auto nonnegative_int = [](JsonVariantConst value) {
+    return value.is<int>() && value.as<int>() >= 0;
+  };
+
   bool mandatory_missing =
-      !( j["ProductId"].is<unsigned long>()
+      !( nonnegative_int(j["ProductId"])
       && j["Created"].is<std::uint64_t>()
       && j["Expires"].is<std::uint64_t>()
       && j["Period"].is<int>()
@@ -74,13 +80,12 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   // Idea: Refactor all of these if-blocks to separate functions which takes the
   //       json object by reference and which immediately returns the optional
-  if (j["ID"].is<unsigned long>()) {
-    id = j["ID"].as<unsigned long>();
+  if (nonnegative_int(j["ID"])) {
+    id = j["ID"].as<int>();
   }
 
-  if (j["Key"].is<const char*>() && j["Key"].as<const char*>() != NULL) {
-    std::string x(j["Key"].as<const char*>());
-    key = std::move(x);
+  if (j["Key"].is<const char*>()) {
+    key = j["Key"].as<std::string>();
   }
 
   if (j["Notes"].is<const char*>() && j["Notes"].as<const char*>() != NULL) {
@@ -88,20 +93,20 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
     notes = std::move(x);
   }
 
-  if (j["GlobalId"].is<unsigned long>()) {
-    global_id = j["GlobalId"].as<unsigned long>();
+  if (nonnegative_int(j["GlobalId"])) {
+    global_id = j["GlobalId"].as<int>();
   }
 
   if (j["Customer"].is<JsonObject>()) {
     JsonObject const& c = j["Customer"].as<JsonObject>();
 
     bool valid =
-         c["Id"].is<unsigned long>()
+         nonnegative_int(c["Id"])
       && c["Created"].is<std::uint64_t>();
 
     if (valid) {
       customer = Customer(
-          c["Id"].as<unsigned long>()
+          c["Id"].as<int>()
         , c["Name"].is<const char*>()        && c["Name"].as<const char*>() != NULL        ?  c["Name"].as<const char*>()        : ""
         , c["Email"].is<const char*>()       && c["Email"].as<const char*>() != NULL       ?  c["Email"].as<const char*>()       : ""
         , c["CompanyName"].is<const char*>() && c["CompanyName"].as<const char*>() != NULL ?  c["CompanyName"].as<const char*>() : ""
@@ -141,8 +146,7 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
     activated_machines = std::move(v);
   }
 
-  // An out-of-range limit must never narrow to zero (unlimited).
-  if (j["MaxNoOfMachines"].is<int>() && j["MaxNoOfMachines"].as<int>() >= 0) {
+  if (nonnegative_int(j["MaxNoOfMachines"])) {
     maxnoofmachines = j["MaxNoOfMachines"].as<int>();
   }
 
@@ -163,13 +167,13 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
       JsonObject dataobject = x.as<JsonObject>();
 
-      if (  dataobject["Id"].is<unsigned long>()
+      if (  nonnegative_int(dataobject["Id"])
          && dataobject["Name"].is<const char*>() && dataobject["Name"].as<const char*>() != NULL
          && dataobject["StringValue"].is<const char*>() && dataobject["StringValue"].as<const char*>() != NULL
          && dataobject["IntValue"].is<int>()
          )
       {
-        v.emplace_back( dataobject["Id"].as<unsigned long>()
+        v.emplace_back( dataobject["Id"].as<int>()
                       , dataobject["Name"].as<const char*>()
                       , dataobject["StringValue"].as<const char*>()
                       , dataobject["IntValue"].as<int>()
@@ -187,7 +191,7 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   return make_optional(LicenseKeyInformation(
     api::internal::main(),
-    j["ProductId"].as<unsigned long>(),
+    j["ProductId"].as<int>(),
     j["Created"].as<std::uint64_t>(),
     j["Expires"].as<std::uint64_t>(),
     j["Period"].as<int>(),

@@ -257,6 +257,28 @@ void exercise_legacy_rsa()
   require(inspected && !error && !sdk.make_license_key(error, inspected->to_string(), 42, "abc") && error,
           "The legacy RSA verifier cannot infer registration from a hidden list");
   error.reset(api);
+
+  const auto registration = R"("Block":false,"ActivatedMachines":[{"Mid":"Device","Time":1}]})";
+  auto hidden = prefix;
+  const std::string visible_key = R"("AbC")";
+  hidden.replace(hidden.find(visible_key), visible_key.size(), "null");
+  http.response = signer.sign(hidden + registration);
+  auto restricted = sdk.activate(error, "token", 42, "abc");
+  require(restricted && !error && !restricted->get_key() &&
+          sdk.make_license_key(error, restricted->to_string()) && !error,
+          "Legacy online activation and signature-only inspection still allow a hidden key");
+  require(!sdk.make_license_key(error, restricted->to_string(), 42, "abc") && error &&
+          error.get_reason(api) == cl::errors::Main::ACCESS_DENIED,
+          "A checked offline load needs the signed license key");
+  error.reset(api);
+  http.response = signer.sign(prefix + registration);
+  auto registered = sdk.activate(error, "token", 42, "abc");
+  require(registered && !error && sdk.make_license_key(error, registered->to_string(), 42, "ABC") && !error,
+          "The checked legacy verifier accepts a matching registration and ignores key capitalization");
+  require(!sdk.make_license_key(error, registered->to_string(), 42, "other") && error,
+          "The checked legacy verifier must match the signed key");
+  error.reset(api);
+
   http.response = signer.sign(prefix + R"("Block":false,)" + seat);
   auto license = sdk.get_key(error, "token", 42, "abc");
   require(license && !error && http.model_version == "3" &&
