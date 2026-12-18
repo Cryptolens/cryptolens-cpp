@@ -65,6 +65,12 @@ if(CRYPTOLENS_ENABLE_ML_DSA)
   target_sources(cryptolens PRIVATE src/LicenseServerMlDsa.cpp)
   target_compile_definitions(cryptolens PUBLIC CRYPTOLENS_ENABLE_ML_DSA)
   target_link_libraries(cryptolens OpenSSL::Crypto)
+
+  # Custom transports and offline verification also work without libcurl.
+  if(WIN32 OR CURL_FOUND)
+    target_sources(cryptolens PRIVATE src/Key.cpp)
+    target_compile_definitions(cryptolens PUBLIC CRYPTOLENS_HAS_DEFAULT_TRANSPORT)
+  endif()
 endif()
 
 if (${CRYPTOLENS_BUILD_TESTS})

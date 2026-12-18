@@ -22,14 +22,56 @@ If you are already familiar with the .NET version of the library, we have summar
 
 ## RSA and ML-DSA-44
 
-Use the same handle, activation methods and `LicenseKey` for both algorithms. Build with
-CMake, OpenSSL 3.5 or later and `-DCRYPTOLENS_ENABLE_ML_DSA=ON`, then link your application
-to the `cryptolens` target. Rebuild the library and application together.
+Use `Key::Activate` to activate a license in one call. It selects the signature algorithm
+from your public key and returns the same `optional<LicenseKey>` for RSA and ML-DSA-44.
+
+Build with CMake, OpenSSL 3.5 or later and `-DCRYPTOLENS_ENABLE_ML_DSA=ON`, then link
+your application to the `cryptolens` target. Rebuild the library and application together.
+The default HTTP client uses WinHTTP on Windows and libcurl on Unix. Install the libcurl
+development files before configuring CMake on Unix.
 
 Copy the RSA public key (the full `<RSAKeyValue>...</RSAKeyValue>` string) or the one-line
 ML-DSA publisher public key from [Account Security](https://app.cryptolens.io/Security#license-signing-keys).
 Both algorithms also accept a PEM public key. To switch algorithms, replace the trusted
-public key passed to `set_public_key`. Keep it in your application, separate from the license file.
+public key in your application. Keep it separate from the license file.
+
+```cpp
+#include <cryptolens/Key.hpp>
+
+namespace cl = cryptolens_io::latest;
+using cl::Key;
+
+int main()
+{
+    cl::basic_Error error;
+    const std::string token = "YOUR_ACCESS_TOKEN";
+    const std::string publicKey = "YOUR_PUBLIC_KEY";
+    const int productId = 1234;
+    const std::string key = "YOUR_LICENSE_KEY";
+    const std::string machineCode = "YOUR_MACHINE_CODE";
+
+    auto license = Key::Activate(error, token, publicKey, productId, key, machineCode);
+    if (error || !license) { return 1; }
+
+    if (license->get_f1()) {
+        // Enable feature 1.
+    }
+
+    std::string saved = license->to_string();
+    // Store saved for offline verification.
+    return 0;
+}
+```
+
+Use a stable machine code and a token that permits activation and returning the license key.
+With `Key::Activate` and `set_public_key`, only ordinary
+[unlimited licenses](#changing-a-license-to-unlimited-devices) can use an empty code.
+To reuse an HTTP request handler, pass it immediately after `error` in the same call.
+
+### Using an SDK handle
+
+Use a handle for floating licenses, custom settings or repeated requests. The same
+handle can [verify a saved activation](#verifying-a-saved-activation) from `Key::Activate`.
 
 ```cpp
 #include <cryptolens/core.hpp>
@@ -70,9 +112,7 @@ int main()
 }
 ```
 
-Use a stable machine code and a token that permits activation and returning the license key.
-With `set_public_key`, only ordinary [unlimited licenses](#changing-a-license-to-unlimited-devices)
-can use an empty code. For a floating license, use
+For a floating license, use
 `sdk.activate_floating(error, token, product_id, key, 120)`, where 120 is the lease interval in seconds.
 To inspect a license without activating, use `sdk.get_key(error, token, product_id, key)`.
 It can return a blocked or expired license.

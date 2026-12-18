@@ -7,6 +7,7 @@
 #include "basic_Cryptolens.hpp"
 #include "Customer.hpp"
 #include "DataObject.hpp"
+#include "Key.hpp"
 #include "LicenseKeyChecker.hpp"
 #include "LicenseKey.hpp"
 #include "LicenseKeyInformation.hpp"

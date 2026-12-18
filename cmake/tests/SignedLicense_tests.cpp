@@ -1,4 +1,4 @@
-#include <cryptolens/LicenseServerMlDsa.hpp>
+#include <cryptolens/Key.hpp>
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 #include <openssl/bn.h>
@@ -99,17 +99,24 @@ struct Transport {
   int calls = 0;
   bool offline = false;
   std::string model_version, format, fields, friendly_name, interval;
+  std::string token, product_id, license_key, machine_code;
   std::string endpoint;
   bool sent_empty_code = false;
   struct Request {
     Transport& parent;
     Request& add_argument(cl::basic_Error&, const char* name, const char* value) {
+      if (std::string(name) == "token") { parent.token = value; }
+      if (std::string(name) == "ProductId") { parent.product_id = value; }
+      if (std::string(name) == "Key") { parent.license_key = value; }
       if (std::string(name) == "LicenseFormat") { parent.format = value; }
       if (std::string(name) == "FieldsToReturn") { parent.fields = value; }
       if (std::string(name) == "FriendlyName") { parent.friendly_name = value; }
       if (std::string(name) == "FloatingTimeInterval") { parent.interval = value; }
       if (std::string(name) == "ModelVersion") { parent.model_version = value; }
-      if (std::string(name) == "MachineCode") { parent.sent_empty_code = *value == '\0'; }
+      if (std::string(name) == "MachineCode") {
+        parent.machine_code = value;
+        parent.sent_empty_code = parent.machine_code.empty();
+      }
       return *this;
     }
     std::string make(cl::basic_Error& error) {
@@ -124,6 +131,10 @@ struct Transport {
   Request post_request(cl::basic_Error&, const char*, const char* path) {
     endpoint = path;
     sent_empty_code = false;
+    token.clear();
+    product_id.clear();
+    license_key.clear();
+    machine_code.clear();
     model_version.clear();
     format.clear();
     fields.clear();
@@ -255,6 +266,13 @@ void exercise_legacy_rsa()
 
 void exercise_public_key()
 {
+  // Compile and link the public six-argument call with the real platform client.
+  // An invalid public key stops before any HTTP request can be sent.
+  cl::basic_Error invalid;
+  require(!cl::Key::Activate(invalid, "token", "invalid", 42, "abc", "Device") &&
+          invalid.get_reason(cl::api::main()) == cl::errors::Main::INCORRECT_INPUT_PARAMETER,
+          "Default Key::Activate rejects an invalid public key");
+
   Signer rsa(false), ml(true);
   const auto modulus = rsa_modulus(rsa);
   const auto xml = "<RSAKeyValue><Modulus>" + modulus +
@@ -381,6 +399,29 @@ void exercise(bool ml)
   const std::string locked = R"("MaxNoOfMachines":1,"ActivatedMachines":[{"Mid":"Device","Time":1}]})";
   const std::string valid = identity + R"("Expires":4102444800,)" + locked;
   handler.response = signer.sign(valid);
+
+  cl::optional<cl::LicenseKey> license = cl::Key::Activate(
+      error, handler, "token", options.public_key, 42, "aBc", "Device");
+  require(license && !error && license->get_f1() && license->check().is_on_right_machine("Device"),
+          "Key::Activate returns a verified LicenseKey");
+  require(handler.calls == 1 && handler.endpoint == "/api/key/Activate" &&
+          handler.token == "token" && handler.product_id == "42" &&
+          handler.license_key == "aBc" && handler.machine_code == "Device" &&
+          (ml ? handler.format == "MLDsaV1" : handler.model_version == "3"),
+          "Key::Activate forwards the supplied values and selects the signature algorithm");
+  require(load(license->to_string(), "Device") && !error, "Key::Activate offline round trip");
+  require(!cl::Key::Activate(error, handler, "token", options.public_key, 43, "aBc", "Device") && error,
+          "Key::Activate rejects a different signed product");
+  const auto calls = handler.calls;
+  require(!cl::Key::Activate(error, handler, "token", options.public_key, 42, "aBc", "Device") &&
+          handler.calls == calls, "Key::Activate respects an existing error");
+  error.reset(api);
+  require(!cl::Key::Activate(error, handler, "token", options.public_key, 42, "aBc", "Other") && error,
+          "Key::Activate enforces the device registration");
+  error.reset(api);
+  require(!cl::Key::Activate(error, handler, "token", options.public_key, 42, "Wrong", "Device") && error,
+          "Key::Activate rejects a different signed license key");
+
   auto claims = activate(0);
   require(claims && !error && claims->get_key() && *claims->get_key() == "AbC" &&
           claims->get_f1() && !claims->get_f2() && claims->check().is_on_right_machine("Device"),
