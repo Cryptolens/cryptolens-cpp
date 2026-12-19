@@ -1,4 +1,5 @@
 #include "LicenseKeyChecker.hpp"
+#include "cryptolens_internals.hpp"
 
 namespace cryptolens_io {
 
@@ -151,7 +152,7 @@ LicenseKeyChecker::has_expired(std::uint64_t now)
 LicenseKeyChecker&
 LicenseKeyChecker::has_not_expired(std::uint64_t now)
 {
-  if (key_->get_expires() < now) {
+  if (key_->get_expires() <= now) {
     status_ = false;
   }
 
@@ -187,9 +188,9 @@ LicenseKeyChecker::is_not_blocked()
 LicenseKeyChecker&
 LicenseKeyChecker::is_on_right_machine(std::string const& machine_code)
 {
-  if (key_->get_activated_machines()) {
+  if (internal::valid_legacy_machine_code(machine_code) && key_->get_activated_machines()) {
     for (auto const& m : *(key_->get_activated_machines())) {
-      if (m.get_mid() == machine_code) {
+      if (m.get_mid() == machine_code && m.is_active()) {
         return *this;
       }
     }

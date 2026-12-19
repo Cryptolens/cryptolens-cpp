@@ -1,5 +1,7 @@
 #include "DataObject.hpp"
 
+#include <climits>
+
 namespace cryptolens_io {
 
 namespace v20190401 {
@@ -7,7 +9,7 @@ namespace v20190401 {
 int
 DataObject::get_id() const
 {
-  return id_;
+  return id_ < INT_MIN || id_ > INT_MAX ? -1 : static_cast<int>(id_);
 }
 
 std::string const&

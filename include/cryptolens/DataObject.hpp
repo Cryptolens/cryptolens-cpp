@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <utility>
 
 namespace cryptolens_io {
 
@@ -9,13 +11,13 @@ namespace v20190401 {
 // An immutable class representing an Cryptolens Data Object
 class DataObject {
 private:
-  int id_;
+  std::int64_t id_;
   std::string name_;
   std::string string_value_;
   int int_value_;
 public:
   DataObject
-    ( int id
+    ( std::int64_t id
     , std::string name
     , std::string string_value
     , int int_value
@@ -30,8 +32,9 @@ public:
     //        the server, though)
   }
 
-  // Returns the Id of the data object
+  // The legacy getter returns -1 for IDs outside the range of int.
   int                get_id() const;
+  std::int64_t       get_id64() const { return id_; }
 
   // Returns the name of the data object
   std::string const& get_name() const;

@@ -9,20 +9,16 @@
 
 namespace cryptolens = ::cryptolens_io::v20190401;
 
-// Set up an alias for the handler class used to interact with the library. We use Configuration_Unix_IgnoreExpires which does not checks the expiry date
-// on the license automatically against the system time. We also provide Configuration_Unix_CheckExpires which automatically performs such a check.
-//
-// For this example we use MachineCodeComputer_static where the machine code is set using set_machine_code(). Other
-// ways of computing the machine code are available, see README.md.
-using Cryptolens = cryptolens::basic_Cryptolens<cryptolens::Configuration_Unix_IgnoreExpires<cryptolens::MachineCodeComputer_static>>;
+// Check the signed expiry against the system clock. Replace the sample device
+// identifier with a stable ID from the current machine in your application.
+using Cryptolens = cryptolens::basic_Cryptolens<cryptolens::Configuration_Unix_CheckExpires<cryptolens::MachineCodeComputer_static>>;
 
 /*
  * This example uses the basic_Cryptolens class to first create a trial key and
  * later performing an activation for this key.
  */
-int main()
+int run_example()
 {
-  curl_global_init(CURL_GLOBAL_SSL);
 
   cryptolens::Error e;
   Cryptolens cryptolens_handle(e);
@@ -53,7 +49,7 @@ int main()
       key_string // License Key
     );
 
-  if (e) {
+  if (e || !license_key) {
     // Error occured trying to activate the license key
     using namespace cryptolens::errors;
 
@@ -69,15 +65,16 @@ int main()
     return 1;
   }
 
-  // Use LicenseKeyChecker to check properties of the license key
-  if (license_key->check().has_expired(1234567)) {
-    // Above, the value 1234567 represents the current time as a unix timestamp in seconds
-    std::cout << "Your subscription has expired." << std::endl;
-    return 1;
-  }
-
   if (license_key->check().has_feature(1)) { std::cout << "Welcome! Pro version enabled!" << std::endl; }
   else                                     { std::cout << "Welcome!" << std::endl; }
 
+  return 0;
+}
+
+int main()
+{
+  if (curl_global_init(CURL_GLOBAL_SSL) != CURLE_OK) { return 1; }
+  const int result = run_example();
   curl_global_cleanup();
+  return result;
 }

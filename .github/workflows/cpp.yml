@@ -1,0 +1,106 @@
+name: C++ SDK
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.os }} (ML-DSA ${{ matrix.ml_dsa }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-2025]
+        ml_dsa: ['OFF', 'ON']
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev
+
+      - name: Locate OpenSSL on Windows
+        if: runner.os == 'Windows' && matrix.ml_dsa == 'ON'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:ProgramFiles 'OpenSSL-Win64'
+          if (!(Test-Path "$root/include/openssl/evp.h")) {
+            vcpkg install openssl:x64-windows
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $root = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
+          }
+          "OPENSSL_ROOT_DIR=$root" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$root/bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DCRYPTOLENS_BUILD_TESTS=ON
+          -DCRYPTOLENS_ENABLE_ML_DSA=${{ matrix.ml_dsa }}
+          ${{ matrix.os == 'windows-2025' && matrix.ml_dsa == 'OFF' && '-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON' || '' }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 2
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+  legacy-openssl:
+    name: RSA (C++11, OpenSSL 1.1.1 and 1.0.2)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # AlmaLinux 8 packages the pre-3.0 verifier's OpenSSL version.
+    container: almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
+    steps:
+      - name: Install legacy RSA build dependencies
+        run: |
+          dnf -y --allowerasing install cmake gcc-c++ git libcurl-devel make openssl-devel perl-core
+          rpm -q openssl-devel | grep '^openssl-devel-1\.1\.1'
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Test both RSA interfaces with the older OpenSSL verifier
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=11 -DCMAKE_CXX_STANDARD_REQUIRED=ON -DCMAKE_CXX_EXTENSIONS=OFF -DCRYPTOLENS_BUILD_TESTS=ON
+          cmake --build build --parallel 2 --target cryptolens_legacy_rsa_tests
+          ctest --test-dir build -R '^cryptolens_legacy_rsa_tests$' --output-on-failure --no-tests=error
+
+      # Only use this archived release for isolated compatibility tests.
+      # Never install it or link it to the system HTTP client.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: openssl/openssl
+          ref: e818b74be2170fbe957a07b0da4401c2b694b3b8 # OpenSSL_1_0_2u
+          path: openssl-compat
+          persist-credentials: false
+
+      - name: Build a private OpenSSL 1.0.2u archive
+        working-directory: openssl-compat
+        run: |
+          ./config no-shared no-asm
+          make -s depend
+          make -s -j2 build_libs
+
+      - name: Verify signed RSA responses with the pre-1.1 API and mock HTTP
+        run: |
+          old="$PWD/openssl-compat"
+          cmake -S . -B build-102 -DCMAKE_CXX_STANDARD=11 -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+            -DCMAKE_CXX_EXTENSIONS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_CURL=ON \
+            -DOPENSSL_INCLUDE_DIR="$old/include" -DOPENSSL_CRYPTO_LIBRARY="$old/libcrypto.a" \
+            -DOPENSSL_SSL_LIBRARY="$old/libssl.a"
+          cmake --build build-102 --parallel 2 --target cryptolens
+          c++ -std=c++11 -Iinclude -I"$old/include" -DCRYPTOLENS_HAS_LICENSE_VERIFIER \
+            -DCRYPTOLENS_TEST_NATIVE_RSA cmake/tests/LegacyRsa_tests.cpp \
+            build-102/libcryptolens.a "$old/libcrypto.a" -ldl -pthread -o build-102/rsa_tests
+          build-102/rsa_tests

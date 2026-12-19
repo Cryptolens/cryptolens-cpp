@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 #include <string>
 
@@ -39,7 +40,7 @@ verify(basic_Error & e, HCRYPTPROV hProv, HCRYPTKEY hPubKey, std::vector<unsigne
   if (sig.size()     > DWORD_MAX) { e.set(api, Subsystem::SignatureVerifier, SIGNATURE_TOO_LARGE); return; }
 
   // CryptoAPI assumes things are LSB or whatever, other way around from other people.
-  for (size_t i = 0, j = sig.size() - 1; i < j; ++i, --j) { std::swap(sig[i], sig[j]); }
+  std::reverse(sig.begin(), sig.end());
 
   HCRYPTHASH hHash = 0;  // Initialized following https://docs.microsoft.com/sv-se/windows/win32/seccrypto/example-c-program-signing-a-hash-and-verifying-the-hash-signature
   if (!CryptCreateHash(hProv, CALG_SHA_256, 0, 0, &hHash)) {
@@ -112,7 +113,7 @@ SignatureVerifier_CryptoAPI::set_modulus_base64(basic_Error & e, std::string con
 }
 
 void
-SignatureVerifier_CryptoAPI::set_modulus_base64_(basic_Error & e, std::string const& modulus_base64)
+SignatureVerifier_CryptoAPI::set_modulus_base64_(basic_Error & e, std::string const& modulus_base64, DWORD exponent)
 {
   using namespace errors;
   constexpr size_t DWORD_MAX = 0xFFFFFFFF;
@@ -125,14 +126,14 @@ SignatureVerifier_CryptoAPI::set_modulus_base64_(basic_Error & e, std::string co
   }
 
   optional<std::vector<unsigned char>> modulus = internal::b64_decode(modulus_base64);
-  if (!modulus) { e.set(api::main(), errors::Subsystem::Base64); return; }
+  if (!modulus || modulus->empty()) { e.set(api::main(), errors::Subsystem::Base64); return; }
 
   const size_t blobLen = sizeof(BLOBHEADER) + sizeof(RSAPUBKEY) + modulus->size();
   if (blobLen           > DWORD_MAX) { e.set(api::main(), Subsystem::SignatureVerifier, MODULUS_TOO_LARGE); return; }
   if (modulus->size()*8 > DWORD_MAX) { e.set(api::main(), Subsystem::SignatureVerifier, MODULUS_TOO_LARGE); return; }
 
   // CryptoAPI assumes things are LSB or whatever, other way around from other people.
-  for (size_t i = 0, j = modulus->size() - 1; i < j; ++i, --j) { std::swap((*modulus)[i], (*modulus)[j]); }
+  std::reverse(modulus->begin(), modulus->end());
 
   std::unique_ptr<BYTE[]> pbKeyBlob(new BYTE[blobLen]);
 
@@ -145,18 +146,21 @@ SignatureVerifier_CryptoAPI::set_modulus_base64_(basic_Error & e, std::string co
   RSAPUBKEY *rsapubkey = (RSAPUBKEY *)(pbKeyBlob.get() + sizeof(BLOBHEADER));
   rsapubkey->magic = 0x31415352;
   rsapubkey->bitlen = (DWORD)(modulus->size() * 8);
-  rsapubkey->pubexp = 65537;
+  rsapubkey->pubexp = exponent;
 
   memcpy( pbKeyBlob.get() + sizeof(BLOBHEADER) + sizeof(RSAPUBKEY)
         , (const char *)modulus->data()
         , modulus->size()
         );
 
-  if (!CryptImportKey(this->hProv_, pbKeyBlob.get(), (DWORD)blobLen, 0, 0, &this->hPubKey_)) {
+  HCRYPTKEY imported = 0;
+  if (!CryptImportKey(this->hProv_, pbKeyBlob.get(), (DWORD)blobLen, 0, 0, &imported)) {
     DWORD code = GetLastError();
     e.set(api::main(), Subsystem::SignatureVerifier, CRYPT_IMPORT_KEY_FAILED, code);
     return;
   }
+  if (hPubKey_) { CryptDestroyKey(hPubKey_); }
+  hPubKey_ = imported;
 }
 
 /*
@@ -214,7 +218,7 @@ SignatureVerifier_CryptoAPI::verify_message
   if (!hProv_ || !hPubKey_) { e.set(api::main(), errors::Subsystem::SignatureVerifier, SIGNATURE_VERIFIER_UNINITIALIZED); return false; }
 
   optional<std::vector<unsigned char>> sig = internal::b64_decode(signature_base64);
-  if (!sig) { e.set(api::main(), errors::Subsystem::Base64); return false; }
+  if (!sig || sig->empty()) { e.set(api::main(), errors::Subsystem::Base64); return false; }
 
   verify(e, hProv_, hPubKey_, message, *sig);
   if (e) { return false; }

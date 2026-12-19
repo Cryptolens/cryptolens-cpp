@@ -105,6 +105,7 @@ create_pkey(basic_Error & e, std::vector<unsigned char> const& modulus, std::vec
 error:
   // Void return type
   EVP_PKEY_free(pkey);
+  pkey = NULL;
 
 end:
   // Void return type
@@ -185,11 +186,15 @@ SignatureVerifier_OpenSSL3::set_public_key_base64_(basic_Error & e, std::string 
 
   optional<std::vector<unsigned char>> modulus  = ::cryptolens_io::v20190401::internal::b64_decode(modulus_base64);
   optional<std::vector<unsigned char>> exponent = ::cryptolens_io::v20190401::internal::b64_decode(exponent_base64);
-  if (!modulus || !exponent) { e.set(api::main(), errors::Subsystem::Base64); return; }
+  if (!modulus || modulus->empty() || !exponent || exponent->empty()) {
+    e.set(api::main(), errors::Subsystem::Base64);
+    return;
+  }
 
   EVP_PKEY * pkey = create_pkey(e, *modulus, *exponent);
   if (pkey == NULL) { return; }
 
+  EVP_PKEY_free(pkey_);
   pkey_ = pkey;
 }
 
@@ -246,7 +251,7 @@ const
   if (this->pkey_ == NULL) { e.set(api::main(), errors::Subsystem::SignatureVerifier, RSA_NULL); return false; }
 
   optional<std::vector<unsigned char>> sig = ::cryptolens_io::v20190401::internal::b64_decode(signature_base64);
-  if (!sig) { e.set(api::main(), errors::Subsystem::Base64); return false; }
+  if (!sig || sig->empty()) { e.set(api::main(), errors::Subsystem::Base64); return false; }
 
   verify(e, this->pkey_, message, *sig);
   if (e) { return false; }
