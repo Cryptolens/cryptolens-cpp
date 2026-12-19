@@ -1,20 +1,22 @@
 # Devolens C++ SDK
 
-The easiest way to verify a license key in your C++ application is to use `Key::Activate`. If you use RSA, you can get started with the default build. On Windows, you don't need to install OpenSSL.
+The easiest way to verify a license key in your C++ application is to use `Key::Activate`.
 
-> If you're already using `set_modulus_base64` and `set_exponent_base64`, you can continue using them as before. We've kept the examples for the original RSA implementation in a [separate guide](docs/legacy-rsa.md).
+> **Using the previous implementation?** If you're already using `set_modulus_base64` and `set_exponent_base64`, you can continue using them as before. We've kept the documentation and examples in a [separate guide](docs/legacy-rsa.md).
 
-[Build](#rsa-and-ml-dsa-44) · [Activate](#activate-a-license) · [Work offline](#offline-activation) · [Floating licenses](#floating-licenses) · [License Server](#license-server-and-custom-requests)
+[Installation](#installation) · [Key Verification](#key-verification) · [Offline Activation](#offline-activation) · [Floating Licenses](#floating-licenses) · [License Server](#license-server) · [Post-Quantum Cryptography](#post-quantum-cryptography) · [Example Projects](#example-projects)
 
-## RSA and ML-DSA-44
+<a id="rsa-and-ml-dsa-44"></a>
+<a id="getting-started-with-rsa"></a>
 
-### Getting started with RSA
+## Installation
 
-On Windows, the SDK uses CryptoAPI and WinHTTP, which are included in Windows. On Linux and macOS, you'll need the OpenSSL and libcurl development files. If you're already using the C++ SDK with RSA, you can keep your existing libraries. Our C++11 tests cover both RSA interfaces with OpenSSL 1.1.1. We also check signature verification with OpenSSL 1.0.2 separately, using simulated server responses.
+You'll need CMake and a C++11 compiler for this example. If you've already built the SDK, go straight to [Key Verification](#key-verification).
 
-The example below uses CMake and C++11. If you're upgrading, please rebuild the library and your application together. If you're using Visual Studio without CMake, see the [Visual Studio instructions](docs/legacy-rsa.md#visual-studio).
+- **Windows** — The SDK uses CryptoAPI and WinHTTP, which are included in Windows. You don't need OpenSSL for RSA. You can also use [Visual Studio without CMake](docs/legacy-rsa.md#visual-studio).
+- **Linux and macOS** — Please install the OpenSSL and libcurl development files.
 
-Download the [C++ SDK](https://github.com/Cryptolens/cryptolens-cpp) into a folder called `cryptolens-cpp`. Next to this folder, create two files, `main.cpp` and `CMakeLists.txt`. Add the following to `CMakeLists.txt`.
+Download the [C++ SDK](https://github.com/Cryptolens/cryptolens-cpp) into a folder called `cryptolens-cpp`. Next to this folder, create `main.cpp` and `CMakeLists.txt`. Add the following to `CMakeLists.txt`.
 
 ```cmake
 cmake_minimum_required(VERSION 3.5)
@@ -25,7 +27,7 @@ add_executable(license_example main.cpp)
 target_link_libraries(license_example PRIVATE cryptolens)
 ```
 
-Copy the [activation example below](#activate-a-license) into `main.cpp` and run the following commands from the same directory.
+Copy the [key verification example](#key-verification) into `main.cpp`. From the folder containing `CMakeLists.txt`, run the following commands.
 
 ```sh
 mkdir build
@@ -34,20 +36,13 @@ cmake ..
 cmake --build . --config Release
 ```
 
-### Using ML-DSA-44 (optional)
+If you'd like to use ML-DSA-44, please see [Post-Quantum Cryptography](#post-quantum-cryptography).
 
-If you'd like to use ML-DSA-44, you'll need OpenSSL 3.5 or later, including on Windows. From the `build` folder, run the following commands.
+<a id="activate-a-license"></a>
 
-```sh
-cmake -DCRYPTOLENS_ENABLE_ML_DSA=ON ..
-cmake --build . --config Release
-```
+## Key Verification
 
-You can now use either RSA or ML-DSA-44 with the same code. Simply change the public key in the example below. If you supply an ML-DSA key to an RSA-only build, the SDK returns an error before contacting the server.
-
-### Activate a License
-
-Let's say you have two versions of your application, Basic and Pro. In the example below, we activate the license and check if Feature 1 is enabled. If it is, we give the customer access to the Pro version.
+Let's say you have two versions of your application, Basic and Pro. In the example below, we activate the customer's license and check if Feature 1 is enabled. If it is, we give the customer access to the Pro version.
 
 ```cpp
 #include <devolens/Key.hpp>
@@ -80,25 +75,23 @@ int main()
 To try the example with your own product, please change the following values.
 
 - `token` - An [access token](https://app.cryptolens.io/User/AccessToken/) with the **Activate** permission. Make sure it allows the API to return the license key (`Key`).
-- `publicKey` - For RSA, copy the entire XML string, including `<RSAKeyValue>` and `</RSAKeyValue>`. For ML-DSA-44, copy the one-line **ML-DSA Publisher Public Key** from [Account Security](https://app.cryptolens.io/Security#license-signing-keys). You can also use PEM for either key.
+- `publicKey` - Copy your RSA public key from [Account Security](https://app.cryptolens.io/Security#license-signing-keys). Include the entire XML string, from `<RSAKeyValue>` to `</RSAKeyValue>`. You can also use a PEM public key.
 - `productId` - The ID of your product. You can find it on the [product page](https://app.cryptolens.io/Product). In our example, it's `3646`.
 - `key` - The license key you'd like to verify. You would normally ask the customer to enter it the first time they start your application.
-- `machineCode` - A unique ID for the device. If you've already activated the license on this device, use the same ID, including the capitalization.
+- `machineCode` - A unique ID for the device. Use the same ID each time you start the application, including the capitalization.
 
-`Key::Activate` verifies the signature and checks that the product ID and the license key match the ones you supplied. For example, if the customer types the key in lowercase, it will still work. This applies to letters A to Z. The machine code is case-sensitive.
+`Key::Activate` sends the license key, product ID and machine code to Devolens. If you've enabled node-locking, the server registers the device on the first activation.
 
-The library also checks if the license has expired or been blocked. If you've enabled node-locking, it checks that the license is activated on this device. For both RSA and ML-DSA-44, the result is an `optional<LicenseKey>`. This is why we check `error` and `license` before calling `license->get_f1()`.
-
-The signed response needs to include `Block` (`true` or `false`). By default, the license expires at `Expires`. If you check the expiry date yourself, you can pass `LicenseOptions` with `check_expiry = false`. Floating leases still expire.
+The SDK verifies the signature and checks that the product ID and license key match. It also checks whether the license has expired or been blocked and, for node-locked licenses, whether the device is registered. Please check both `error` and `license` before using any features.
 
 ## Offline Activation
 
 <a id="verifying-a-saved-activation"></a>
 <a id="using-a-saved-license"></a>
 
-What if a customer activates the license today and wants to use your application on a flight tomorrow?
+If the customer needs to use your application without an Internet connection, save the string returned by `license->to_string()` in the [example above](#key-verification) to a file, e.g. `licensefile.skm`.
 
-In the last part of the example above, we used `license->to_string()`. Save the entire string to a file, e.g. `licensefile.skm`. The next time the application starts, read the file into `saved` and use the code below. As before, get the public key, product ID, customer's license key and current machine code independently of the file.
+The next time the application starts, read the file into `saved`. As before, supply your public key and product ID, the license key the customer entered and the current device's machine code.
 
 ```cpp
 devolens::LicenseOptions options;
@@ -113,21 +106,13 @@ if (loaded->get_f1()) {
 }
 ```
 
-You can verify a saved license of up to 8 MiB without an Internet connection.
-
-If you block a license today, a file saved yesterday won't reflect this change. We therefore recommend checking the license online from time to time. If the server rejects the license, don't fall back to the saved file.
-
-If you switch to ML-DSA-44, keep your RSA public key. You'll still need to pass it when loading an RSA file.
-
-If you're using RSA and have set **Maximum Number of Machines** to zero, you may find that activation works online but the saved license fails to load. See [why this happens and how to handle it](#changing-a-license-to-unlimited-devices).
+A saved license won't reflect any changes you make afterwards. We recommend checking the license online from time to time. If the server rejects the license, don't fall back to the saved file.
 
 ## Floating Licenses
 
 <a id="using-an-sdk-handle"></a>
 
-A customer may want to install your application on ten computers and use it on any three at a time. To do this, set **Maximum Number of Machines** to `3` and call `activate_floating`.
-
-In this example, we reuse the same `devolens::Client` object each time we renew the seat.
+Suppose a customer installs your application on ten computers and wants to use it on any three at a time. Set **Maximum Number of Machines** to `3` and call `sdk.activate_floating`.
 
 ```cpp
 #include <devolens/Client.hpp>
@@ -148,55 +133,19 @@ int main()
     auto license = sdk.activate_floating(error, token, productId, key, 120);
     if (error || !license) { return 1; }
 
-    std::string saved = license->to_string();
-    // Store saved for offline verification.
+    // Start the application.
     return 0;
 }
 ```
 
-<a id="retrieving-a-license"></a>
+Here, `120` reserves a seat for two minutes. Call `sdk.activate_floating` once a minute while the application is running. When the customer closes the application, the seat becomes available again once the lease expires.
 
-In this example, `120` means that we reserve a seat for two minutes. While the application is running, call `sdk.activate_floating` again before the two minutes are up, e.g. once a minute. When the customer closes the application and you stop renewing the seat, it becomes available to someone else once the lease expires.
+<a id="license-server-and-custom-requests"></a>
+<a id="using-a-local-license-server"></a>
 
-To load a saved floating license, set up `sdk` with your public key and the current machine code, then call `sdk.make_license_key(error, saved, productId, key, 120)`. Reading the file won't give you another two minutes. The seat expires at `FloatingExpires`, even with `IgnoreExpires`. If an older file doesn't include this value, please activate again.
+## License Server
 
-You can use the same object for a regular license by calling `sdk.activate(error, token, productId, key)` and leaving out `120` when loading the file.
-
-If you only want to retrieve license information, use `sdk.get_key(error, token, productId, key)` with the **GetKey** permission. This can return a blocked or expired license. Similarly, `sdk.make_license_key(error, saved)` lets you inspect a file after verifying its signature. To check whether the customer can use the application, see [Offline Activation](#offline-activation).
-
-## Changing a License to Unlimited Devices
-
-If your customer has activated a license on two computers and you later set **Maximum Number of Machines** to `0`, both computers may still appear on the license. Can the customer use it on a third computer?
-
-Yes. Your customer can activate the third computer online with either RSA or ML-DSA-44. This works with `Key::Activate`, `sdk.set_public_key` and the [original RSA setup](docs/legacy-rsa.md#unlimited-devices). You don't need to remove the old registrations or change your code.
-
-If you use `sdk.activate_floating`, your customer can also activate the third computer online straight away. There's no need to wait for the other two computers' leases to expire. Saving this response won't let the third computer use another computer's lease offline.
-
-If you also call `license->check().is_on_right_machine(machineCode)`, keep in mind that it checks whether the computer is registered. It can return `false` on the third computer even though activation succeeded.
-
-**What happens offline?**
-
-With ML-DSA-44, a zero in `MaxNoOfMachines` means unlimited devices. If your access token hides the limit, Devolens leaves the field out of the signed response.
-
-With RSA, the saved license can also contain a zero when the access token hides the limit. The library can't tell from the file alone whether the customer can use a third computer. That's why `devolens::load_configured_license` looks for the current machine by default.
-
-If you're sure that **all the RSA files you accept show the actual limit**, add `options.trust_zero_machine_limit = true` to the [offline example](#offline-activation) before loading the file.
-
-If you're using `devolens::Client`, the corresponding setting is `sdk.trust_zero_machine_limit = true`.
-
-If you always want to check that the machine is registered, set `options.require_machine_match = true` or `sdk.require_machine_match = true`. This takes precedence over `trust_zero_machine_limit`.
-
-**Can I leave the machine code empty?** With `Key::Activate` or `set_public_key`, you can do this for a regular activation if you know the license is unlimited. For node-locked licenses, floating licenses and named assignments, please supply a machine code.
-
-If you're unsure, supply the machine code anyway. The server may register an empty code before the library receives the response and can check the limit. Machine codes containing only whitespace or an embedded null character are invalid.
-
-## License Server and Custom Requests
-
-### Using a Local License Server
-
-Which public key should you use if your customer runs a License Server on their own network?
-
-If the License Server manages the assignments, use its **response public key**. Replace `https://licenses.internal` with the address of the server. Pass the same `options` to `Key::Activate` and `devolens::load_configured_license`.
+If your customer uses a local License Server to assign licenses to devices, replace the call to `Key::Activate` in the [first example](#key-verification) with the code below. Use the server's address and its **response public key**.
 
 ```cpp
 devolens::LicenseOptions options;
@@ -207,32 +156,22 @@ auto license = Key::Activate(error, token, options, productId, key, machineCode)
 if (error || !license) { return 1; }
 ```
 
-With a custom server URL, the library looks for a matching device by default. For named assignments, a limit of zero lets you assign as many devices as you like. You still need to assign each device.
+Use the same `options` when you [load a saved license](#offline-activation). If the server simply forwards a response signed by Devolens, use your publisher public key.
 
-If the server simply forwards a response signed by Devolens, use your publisher public key. To allow unlimited licenses in this case, leave `require_machine_match` set to `false` and enable `trust_zero_machine_limit` only if the access token returns the actual limit. Please keep this option off for locally managed seats.
+<a id="using-ml-dsa-44-optional"></a>
 
-### Custom HTTP Requests
+## Post-Quantum Cryptography
 
-If you already have a request handler, pass it to `Key::Activate` just after `error`. The platform handlers are available through `<devolens/Client.hpp>`. For example, you can create `transport` by passing `error` to `devolens::RequestHandler_WinHTTP` on Windows or `devolens::RequestHandler_curl` on Unix.
+If you'd like to use ML-DSA-44, install OpenSSL 3.5 or later, including on Windows. Run the following commands from the `build` folder you created during [installation](#installation).
 
-You can also use `activate_configured` to save the complete signed response in `saved`.
-
-```cpp
-std::string saved;
-auto license = devolens::activate_configured(
-    error, transport, options, token, productId, key, machineCode, 0, &saved);
-if (error || !license) { return 1; }
+```sh
+cmake -DCRYPTOLENS_ENABLE_ML_DSA=ON ..
+cmake --build . --config Release
 ```
 
-For a floating license, replace `0` with the number of seconds you'd like to reserve the seat for. When loading the file, pass the same value after `machineCode`. Please check for errors before saving the response. If the call fails, `saved` still contains its previous value.
+In the [key verification example](#key-verification), replace `publicKey` with the one-line **ML-DSA Publisher Public Key** from [Account Security](https://app.cryptolens.io/Security#license-signing-keys). You can also use the PEM version. The SDK selects the signature algorithm based on the public key.
 
-To retrieve the license without activating it, call `devolens::get_key_configured(error, transport, options, token, productId, key)`.
-
-## License and Data Object IDs
-
-If you store IDs in your own database, use `license->get_global_id64()` for the optional global license ID and `object.get_id64()` for a data object. Both preserve the full 64-bit value.
-
-For IDs larger than `INT_MAX`, the older `get_global_id()` returns an empty optional and `DataObject::get_id()` returns `-1`. You can still use the data object when checking features.
+Keep your RSA public key if you need to verify previously saved RSA licenses.
 
 ## Example Projects
 
@@ -242,4 +181,17 @@ For IDs larger than `INT_MAX`, the older `get_global_id()` returns an empty opti
 <a id="error-handling"></a>
 <a id="https-requests-outside-the-library"></a>
 
-If you're using the original RSA implementation, you can find working examples for [Unix](examples/unix/) and [Visual Studio](examples/VisualStudio/). We've described [how to build them](docs/legacy-rsa.md#example-projects), [how to handle errors](docs/legacy-rsa.md#error-handling) and [how to verify a response if you make the HTTPS request yourself](docs/legacy-rsa.md#https-requests-outside-the-library).
+The following projects use the original RSA implementation.
+
+- [Unix examples](examples/unix/) and [CMake instructions](docs/legacy-rsa.md#cmake)
+- [Windows examples](examples/VisualStudio/) and [Visual Studio instructions](docs/legacy-rsa.md#visual-studio)
+
+<a id="upgrading-an-existing-application"></a>
+
+If you're updating an existing application, please rebuild the SDK and your application together. See the [upgrade instructions](docs/legacy-rsa.md#upgrading-an-existing-application) if you'd like to start using your full public key.
+
+<a id="custom-http-requests"></a>
+<a id="retrieving-a-license"></a>
+<a id="license-and-data-object-ids"></a>
+
+For custom HTTP requests, license lookup and 64-bit IDs, see the [C++ SDK guide](https://help.cryptolens.io/libraries/cpp).

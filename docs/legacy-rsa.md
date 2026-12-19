@@ -124,16 +124,6 @@ If you only call `sdk.make_license_key(error, saved)`, the library verifies the 
 
 If activation works but you get `ACCESS_DENIED` when loading the file, check whether your access token hides `Key`. The original RSA activation method can work without it. To compare the two license keys offline, the library needs `Key` in the signed file. Allow the access token to return it and activate the license again.
 
-### Unlimited Devices
-
-Suppose a customer has activated a license on two computers. You then set **Maximum Number of Machines** to `0`. With the original RSA setup, the customer can activate a third computer online even if the first two are still listed. You don't need to change your code.
-
-An RSA file can also contain `MaxNoOfMachines = 0` when the access token hides the actual limit. That's why `sdk.make_license_key(error, saved, productId, key)` still looks for the current machine by default.
-
-If you're sure that **all the RSA files you accept show the actual limit**, you can set `sdk.trust_zero_machine_limit = true` before loading the file.
-
-If you always want to check that the device is registered, use `sdk.require_machine_match = true`.
-
 ### Floating Licenses
 
 For a floating license, use `sdk.activate_floating(error, token, productId, key, 120)`. In this example, the customer can use the seat for two minutes. To keep it, call the same method again before the two minutes are up.
@@ -208,10 +198,12 @@ Keep detailed signature verification diagnostics private.
 
 ## Upgrading an Existing Application
 
-If you're updating the SDK, please rebuild both the library and your application. We've added the expiry time of a floating seat and support for [64-bit license and data object IDs](../README.md#license-and-data-object-ids).
+If you're updating the SDK, please rebuild both the library and your application. We've added the expiry time of a floating seat and support for 64-bit license and data object IDs. To get the full value, use `license->get_global_id64()` or `object.get_id64()`.
 
 If an existing registration has an empty machine code, the original activation methods can still match it. For new registrations, we recommend using a unique ID for each device. A machine code can't consist entirely of whitespace or contain a null character. The signed response needs to include `Block` (`true` or `false`).
 
+We test both RSA interfaces with C++11 and OpenSSL 1.1.1. We also test signature verification separately with OpenSSL 1.0.2 using simulated server responses.
+
 To use your full RSA public key, replace the two calls to `set_modulus_base64` and `set_exponent_base64` with `sdk.set_public_key(error, publicKey)`. You can keep calling `sdk.activate` and `sdk.activate_floating` as before. You only need OpenSSL 3.5 or later if you want to [enable ML-DSA-44](../README.md#using-ml-dsa-44-optional).
 
-Please make sure your access token allows the API to return `Key`. With `set_public_key`, you can leave the machine code empty only for a regular activation of an unlimited license. Keep your RSA public key if you still need to verify existing RSA files.
+Please make sure your access token allows the API to return `Key`. Keep your RSA public key if you still need to verify existing RSA files.
