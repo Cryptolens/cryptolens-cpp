@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../ActivationData.hpp"
 #include "../basic_Error.hpp"
 
 namespace cryptolens_io {
@@ -24,22 +25,24 @@ public:
 
     auto const& machines = license_key_information.get_activated_machines();
     auto const& maxnoofmachines = license_key_information.get_maxnoofmachines();
-    bool valid = (maxnoofmachines && *maxnoofmachines == 0)
-	      || !machines;
-    if (machines && !valid) {
-      std::string full_expected_machine_code;
-      if (floating) { full_expected_machine_code += "floating:"; }
-      full_expected_machine_code += expected_machine_code;
-
-      for (auto const& m : *machines) {
-        if (m.get_mid() == full_expected_machine_code) {
-          valid = true;
-          break;
+    bool unlimited = !env.require_machine_match() && maxnoofmachines && *maxnoofmachines == 0;
+    if (machines) {
+      const bool allow_overdraft = unlimited && env.trust_zero_machine_limit() &&
+                                   env.source() == internal::ActivationSource::Hosted;
+      for (auto const& machine : *machines) {
+        const auto& mid = machine.get_mid();
+        const bool matches = internal::matches_machine(mid, expected_machine_code, floating, allow_overdraft);
+        if (!env.trust_zero_machine_limit() ||
+            internal::requires_lease_check(mid, matches, floating, env.source())) {
+          unlimited = false;
+        }
+        if (matches && machine.is_active()) {
+          return;
         }
       }
     }
 
-    if (!valid) {
+    if (!unlimited) {
       e.set(api::main(), errors::Subsystem::Main, errors::Main::UNKNOWN_SERVER_REPLY);
     }
   }

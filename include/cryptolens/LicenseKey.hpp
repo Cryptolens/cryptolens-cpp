@@ -76,7 +76,9 @@ public:
   optional<int>                         const& get_id() const;
   optional<std::string>                 const& get_key() const;
   optional<std::string>                 const& get_notes() const;
+  // The legacy getter is empty when the signed ID does not fit in int.
   optional<int>                         const& get_global_id() const;
+  optional<std::int64_t>                const& get_global_id64() const;
   optional<Customer>                    const& get_customer() const;
   optional<std::vector<ActivationData>> const& get_activated_machines() const;
   optional<int>                         const& get_maxnoofmachines() const;

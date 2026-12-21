@@ -9,12 +9,9 @@
 
 namespace cryptolens = ::cryptolens_io::v20190401;
 
-// Set up an alias for the handler class used to interact with the library. We use Configuration_Unix_IgnoreExpires which does not checks the expiry date
-// on the license automatically against the system time. We also provide Configuration_Unix_CheckExpires which automatically performs such a check.
-//
-// For this example we use MachineCodeComputer_static where the machine code is set using set_machine_code(). Other
-// ways of computing the machine code are available, see README.md.
-using Cryptolens = cryptolens::basic_Cryptolens<cryptolens::Configuration_Unix_IgnoreExpires<cryptolens::MachineCodeComputer_static>>;
+// Check the signed expiry against the system clock. Replace the sample device
+// identifier with a stable ID from the current machine in your application.
+using Cryptolens = cryptolens::basic_Cryptolens<cryptolens::Configuration_Unix_CheckExpires<cryptolens::MachineCodeComputer_static>>;
 
 /*
  * This example uses the basic_Cryptolens class to make a request to the WebAPI
@@ -41,7 +38,7 @@ void activate_device(char const* machine_code)
       300 // Floating interval
     );
 
-  if (e) {
+  if (e || !license_key) {
     // Error occured trying to activate the license key
     using namespace cryptolens::errors;
 

@@ -42,14 +42,24 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   if (!j.is<JsonObject>()) { e.set(api::main(), errors::Subsystem::Json); return nullopt; }
 
+  // Only GlobalId and data object IDs use the API's 64-bit identifier type.
+  // Never narrow a product ID or wrap a machine limit to zero (unlimited).
+  auto nonnegative_int = [](JsonVariantConst value) {
+    return value.is<int>() && value.as<int>() >= 0;
+  };
+
+  auto nonnegative_id64 = [](JsonVariantConst value) {
+    return value.is<std::int64_t>() && value.as<std::int64_t>() >= 0;
+  };
+
   bool mandatory_missing =
-      !( j["ProductId"].is<unsigned long>()
-      && j["Created"].is<unsigned long>()
-      && j["Expires"].is<unsigned long>()
+      !( nonnegative_int(j["ProductId"])
+      && j["Created"].is<std::uint64_t>()
+      && j["Expires"].is<std::uint64_t>()
       && j["Period"].is<int>()
       && j["Block"].is<bool>()
       && j["TrialActivation"].is<bool>()
-      && j["SignDate"].is<unsigned long>()
+      && j["SignDate"].is<std::uint64_t>()
       && j["F1"].is<bool>()
       && j["F2"].is<bool>()
       && j["F3"].is<bool>()
@@ -65,7 +75,7 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
   optional<int>                         id;
   optional<std::string>                 key;
   optional<std::string>                 notes;
-  optional<int>                         global_id;
+  optional<std::int64_t>                global_id;
   optional<Customer>                    customer;
   optional<std::vector<ActivationData>> activated_machines;
   optional<int>                         maxnoofmachines;
@@ -74,13 +84,12 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   // Idea: Refactor all of these if-blocks to separate functions which takes the
   //       json object by reference and which immediately returns the optional
-  if (j["ID"].is<unsigned long>()) {
-    id = j["ID"].as<unsigned long>();
+  if (nonnegative_int(j["ID"])) {
+    id = j["ID"].as<int>();
   }
 
-  if (j["Key"].is<const char*>() && j["Key"].as<const char*>() != NULL) {
-    std::string x(j["Key"].as<const char*>());
-    key = std::move(x);
+  if (j["Key"].is<const char*>()) {
+    key = j["Key"].as<std::string>();
   }
 
   if (j["Notes"].is<const char*>() && j["Notes"].as<const char*>() != NULL) {
@@ -88,57 +97,61 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
     notes = std::move(x);
   }
 
-  if (j["GlobalId"].is<unsigned long>()) {
-    global_id = j["GlobalId"].as<unsigned long>();
+  if (nonnegative_id64(j["GlobalId"])) {
+    global_id = j["GlobalId"].as<std::int64_t>();
   }
 
   if (j["Customer"].is<JsonObject>()) {
     JsonObject const& c = j["Customer"].as<JsonObject>();
 
     bool valid =
-         c["Id"].is<unsigned long>()
-      && c["Created"].is<unsigned long>();
+         nonnegative_int(c["Id"])
+      && c["Created"].is<std::uint64_t>();
 
     if (valid) {
       customer = Customer(
-          c["Id"].as<unsigned long>()
+          c["Id"].as<int>()
         , c["Name"].is<const char*>()        && c["Name"].as<const char*>() != NULL        ?  c["Name"].as<const char*>()        : ""
         , c["Email"].is<const char*>()       && c["Email"].as<const char*>() != NULL       ?  c["Email"].as<const char*>()       : ""
         , c["CompanyName"].is<const char*>() && c["CompanyName"].as<const char*>() != NULL ?  c["CompanyName"].as<const char*>() : ""
-        , c["Created"].as<unsigned long>()
+        , c["Created"].as<std::uint64_t>()
         );
     }
   }
 
-  if (j["ActivatedMachines"].is<JsonArray>()) {
-    bool valid = true;
+  if (!j["ActivatedMachines"].isNull()) {
+    if (!j["ActivatedMachines"].is<JsonArray>()) {
+      e.set(api::main(), errors::Subsystem::Json);
+      return nullopt;
+    }
     std::vector<ActivationData> v;
-    JsonArray array = j["ActivatedMachines"].as<JsonArray>();
-    for (auto const& x : array) {
-      if (!x.is<JsonObject>()) {
-        valid = false;
-	break;
+    for (auto machine : j["ActivatedMachines"].as<JsonArrayConst>()) {
+      // Restricted floating responses can contain a null placeholder.
+      if (machine.isNull()) { continue; }
+      auto mid = machine["Mid"];
+      if ((!mid.isNull() && !mid.is<const char*>()) || !machine["Time"].is<std::uint64_t>()) {
+        e.set(api::main(), errors::Subsystem::Json);
+        return nullopt;
+      }
+      auto lease = machine["FloatingExpires"];
+      std::uint64_t floating_expires = lease.is<std::uint64_t>() ? lease.as<std::uint64_t>() : 0;
+
+      optional<std::string> friendly_name;
+      if (machine["FriendlyName"].is<const char*>()) {
+        friendly_name = machine["FriendlyName"].as<std::string>();
       }
 
-      JsonObject machine = x.as<JsonObject>();
-
-      if (machine["Mid"].is<const char*>() && machine["Mid"].as<const char*>() != NULL &&
-          machine["IP"].is<const char*>() && machine["IP"].as<const char*>() != NULL &&
-          machine["Time"].is<unsigned long>()) {
-        v.emplace_back(machine["Mid"], machine["IP"], machine["Time"]);
-      } else {
-        valid = false;
-        break;
-      }
+      // Keep registrations with no ID for restricted RSA limits, but distinguish
+      // them from an explicit empty ID used by older applications.
+      const bool has_mid = !mid.isNull();
+      v.emplace_back(has_mid ? mid.as<std::string>() : std::string(), machine["IP"] | "",
+                     machine["Time"].as<std::uint64_t>(), std::move(friendly_name), floating_expires, has_mid);
     }
-
-    if (valid) {
-      activated_machines = std::move(v);
-    }
+    activated_machines = std::move(v);
   }
 
-  if (j["MaxNoOfMachines"].is<unsigned long>()) {
-    maxnoofmachines = j["MaxNoOfMachines"].as<unsigned long>();
+  if (nonnegative_int(j["MaxNoOfMachines"])) {
+    maxnoofmachines = j["MaxNoOfMachines"].as<int>();
   }
 
   if (j["AllowedMachines"].is<const char*>() && j["AllowedMachines"].as<const char*>() != NULL) {
@@ -158,15 +171,15 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
       JsonObject dataobject = x.as<JsonObject>();
 
-      if (  dataobject["Id"].is<unsigned long>()
+      if (  nonnegative_id64(dataobject["Id"])
          && dataobject["Name"].is<const char*>() && dataobject["Name"].as<const char*>() != NULL
          && dataobject["StringValue"].is<const char*>() && dataobject["StringValue"].as<const char*>() != NULL
          && dataobject["IntValue"].is<int>()
          )
       {
-        v.emplace_back( dataobject["Id"].as<unsigned long>()
-                      , dataobject["Name"].as<const char*>()
-                      , dataobject["StringValue"].as<const char*>()
+        v.emplace_back( dataobject["Id"].as<std::int64_t>()
+                      , dataobject["Name"].as<std::string>()
+                      , dataobject["StringValue"].as<std::string>()
                       , dataobject["IntValue"].as<int>()
                       );
       } else {
@@ -182,13 +195,13 @@ ResponseParser_ArduinoJson7::make_license_key_information_unsafe(basic_Error & e
 
   return make_optional(LicenseKeyInformation(
     api::internal::main(),
-    j["ProductId"].as<unsigned long>(),
-    j["Created"].as<unsigned long>(),
-    j["Expires"].as<unsigned long>(),
+    j["ProductId"].as<int>(),
+    j["Created"].as<std::uint64_t>(),
+    j["Expires"].as<std::uint64_t>(),
     j["Period"].as<int>(),
     j["Block"].as<bool>(),
     j["TrialActivation"].as<bool>(),
-    j["SignDate"].as<unsigned long>(),
+    j["SignDate"].as<std::uint64_t>(),
     j["F1"].as<bool>(),
     j["F2"].as<bool>(),
     j["F3"].as<bool>(),

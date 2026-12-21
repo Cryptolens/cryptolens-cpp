@@ -1,3 +1,5 @@
+#include <climits>
+
 #include "api.hpp"
 #include "basic_Cryptolens.hpp"
 #include "LicenseKeyInformation.hpp"
@@ -31,7 +33,7 @@ LicenseKeyInformation::LicenseKeyInformation(
   optional<int>                         id,
   optional<std::string>                 key,
   optional<std::string>                 notes,
-  optional<int>                         global_id,
+  optional<std::int64_t>                global_id,
   optional<Customer>                    customer,
   optional<std::vector<ActivationData>> activated_machines,
   optional<int>                         maxnoofmachines,
@@ -57,13 +59,17 @@ LicenseKeyInformation::LicenseKeyInformation(
   , id_(std::move(id))
   , key_(std::move(key))
   , notes_(std::move(notes))
-  , global_id_(std::move(global_id))
+  , global_id64_(std::move(global_id))
   , customer_(std::move(customer))
   , activated_machines_(std::move(activated_machines))
   , maxnoofmachines_(std::move(maxnoofmachines))
   , allowed_machines_(std::move(allowed_machines))
   , data_objects_(std::move(data_objects))
-  { };
+{
+  if (global_id64_ && *global_id64_ >= INT_MIN && *global_id64_ <= INT_MAX) {
+    global_id_ = static_cast<int>(*global_id64_);
+  }
+}
 
 #ifdef CRYPTOLENS_INCLUDE_METHODS_WITHOUT_RESPONSE_PARSER
 /**
@@ -287,6 +293,12 @@ optional<int> const&
 LicenseKeyInformation::get_global_id() const
 {
   return global_id_;
+}
+
+optional<std::int64_t> const&
+LicenseKeyInformation::get_global_id64() const
+{
+  return global_id64_;
 }
 
 /**
