@@ -69,8 +69,8 @@ int main(int argc, char** argv) try
         if (error) return rejected("Transport setup", error);
 
         // A locally managed seat needs no hosted access token.
-        auto license = devolens::activate_configured(
-            error, transport, options, "", product, key, machine, leaseSeconds);
+        auto license = devolens::Key::ActivateFloating(
+            error, transport, "", options, product, key, machine, leaseSeconds);
         if (error || !license) return rejected("Floating seat request", error);
 
         std::cout << "Seat verified. Renewing in 60 seconds. Press Ctrl+C to stop."

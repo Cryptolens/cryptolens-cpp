@@ -14,7 +14,7 @@ We've included examples below to help you get started.
 
 **Already using Cryptolens?** You can continue using your existing RSA integration. We've kept the [original documentation and examples](docs/legacy-rsa.md) available if you're maintaining an existing application.
 
-[Installation](#installation) · [Key Verification](#key-verification) · [Offline Activation](#offline-activation) · [Floating Licenses](#floating-licenses) · [License Server](#license-server) · [Post-Quantum Cryptography](#post-quantum-cryptography) · [Example Projects](#example-projects)
+[Installation](#installation) · [Key Verification](#key-verification) · [License Lookup](#license-lookup) · [Offline Activation](#offline-activation) · [Floating Licenses](#floating-licenses) · [License Server](#license-server) · [Post-Quantum Cryptography](#post-quantum-cryptography) · [Example Projects](#example-projects)
 
 <a id="rsa-and-ml-dsa-44"></a>
 <a id="getting-started-with-rsa"></a>
@@ -94,6 +94,24 @@ To try the example with your own product, please change the following values.
 
 The SDK verifies the signature and checks that the product ID and license key match. It also checks whether the license has expired or been blocked and, for node-locked licenses, whether the device is registered. Please check both `error` and `license` before using any features.
 
+<a id="retrieving-a-license"></a>
+
+## License Lookup
+
+Use `Key::GetKey` to read license details without registering a device or reserving a floating seat. In the [key verification example](#key-verification), use a token with **GetKey** permission that allows the API to return `Key`. Replace the activation call and the rest of the function body with the following code.
+
+```cpp
+auto details = Key::GetKey(error, token, publicKey, productId, key);
+if (error || !details) { return 1; }
+
+const auto expires = details->get_expires();
+const bool blocked = details->get_block();
+// Display the expiry date and block status.
+return 0;
+```
+
+A successful lookup can return a blocked or expired license. Use `Key::Activate` or `Key::ActivateFloating` to decide whether to start the application.
+
 ## Offline Activation
 
 <a id="verifying-a-saved-activation"></a>
@@ -104,11 +122,8 @@ If the customer needs to use your application without an Internet connection, sa
 The next time the application starts, read the file into `saved`. As before, supply your public key and product ID, the license key the customer entered and the current device's machine code.
 
 ```cpp
-devolens::LicenseOptions options;
-options.public_key = publicKey;
 devolens::Error offlineError;
-auto loaded = devolens::load_configured_license(
-    offlineError, options, saved, productId, key, machineCode);
+auto loaded = Key::LoadFromString(offlineError, saved, publicKey, productId, key, machineCode);
 if (offlineError || !loaded) { return 1; }
 
 if (loaded->get_f1()) {
@@ -116,39 +131,31 @@ if (loaded->get_f1()) {
 }
 ```
 
+For RSA, `Key::LoadFromString` requires a matching device registration by default. If **Maximum Number of Machines** is `0`, online activation can succeed without registering the device. To allow unlimited use offline, pass `LicenseOptions` with `trust_zero_machine_limit = true` only if every RSA response your application accepts exposes the actual machine limit. A restricted token can also return `0` for a hidden limit. Keep the default for locally managed seats.
+
 A saved license won't reflect any changes you make afterwards. We recommend checking the license online from time to time. If the server rejects the license, don't fall back to the saved file.
 
 ## Floating Licenses
 
 <a id="using-an-sdk-handle"></a>
 
-Suppose a customer installs your application on ten computers and wants to use it on any three at a time. Set **Maximum Number of Machines** to `3` and call `sdk.activate_floating`.
+Suppose a customer installs your application on ten computers and wants to use it on any three at a time. Set **Maximum Number of Machines** to `3`. In the [key verification example](#key-verification), replace the activation call and error check with the following code.
 
 ```cpp
-#include <devolens/Client.hpp>
-
-using devolens::Client;
-using devolens::Error;
-
-int main()
-{
-    Error error;
-    Client sdk(error);
-    sdk.set_public_key(error, "YOUR_PUBLIC_KEY");
-    sdk.machine_code_computer.set_machine_code(error, "YOUR_MACHINE_CODE");
-
-    const std::string token = "YOUR_ACCESS_TOKEN";
-    const int productId = 3646;
-    const std::string key = "YOUR_LICENSE_KEY";
-    auto license = sdk.activate_floating(error, token, productId, key, 120);
-    if (error || !license) { return 1; }
-
-    // Start the application.
-    return 0;
-}
+const int leaseSeconds = 120;
+auto license = Key::ActivateFloating(error, token, publicKey, productId, key, machineCode, leaseSeconds);
+if (error || !license) { return 1; }
 ```
 
-Here, `120` reserves a seat for two minutes. Call `sdk.activate_floating` once a minute while the application is running. When the customer closes the application, the seat becomes available again once the lease expires.
+Here, `120` reserves a seat for two minutes. Use a positive interval and call `Key::ActivateFloating` once a minute to renew the seat. Stop licensed work when the lease expires, even if a renewal is pending.
+
+To verify a saved floating activation, pass the same interval as the last argument to `Key::LoadFromString`. The SDK checks the signed lease expiry. Loading a saved license never renews the seat.
+
+```cpp
+devolens::Error offlineError;
+auto seat = Key::LoadFromString(offlineError, saved, publicKey, productId, key, machineCode, leaseSeconds);
+if (offlineError || !seat) { return 1; }
+```
 
 <a id="license-server-and-custom-requests"></a>
 <a id="using-a-local-license-server"></a>
@@ -166,7 +173,9 @@ auto license = Key::Activate(error, token, options, productId, key, machineCode)
 if (error || !license) { return 1; }
 ```
 
-Use the same `options` when you [load a saved license](#offline-activation). If the server simply forwards a response signed by Devolens, use your publisher public key.
+All four `Key` methods accept `options` in place of `publicKey`. Use the same options when you [load a saved license](#offline-activation). If the server simply forwards a response signed by Devolens, use your publisher public key.
+
+If you supply your own HTTP request handler, pass it immediately after `error` in `Key::Activate`, `Key::ActivateFloating` or `Key::GetKey`. See the [air-gapped floating example](examples/air-gapped-floating/main.cpp) for a custom timeout. `Key::LoadFromString` works offline without a request handler or token.
 
 <a id="using-ml-dsa-44-optional"></a>
 
@@ -206,10 +215,9 @@ The following projects use the original RSA implementation.
 If you're updating an existing application, please rebuild the SDK and your application together. See the [upgrade instructions](docs/legacy-rsa.md#upgrading-an-existing-application) if you'd like to start using your full public key.
 
 <a id="custom-http-requests"></a>
-<a id="retrieving-a-license"></a>
 <a id="license-and-data-object-ids"></a>
 
-For custom HTTP requests, license lookup and 64-bit IDs, see the [C++ SDK guide](https://help.cryptolens.io/libraries/cpp).
+For 64-bit IDs, use `license->get_global_id64()` and `object.get_id64()`. The [C++ SDK guide](https://help.cryptolens.io/libraries/cpp) also covers existing integrations.
 
 ## Need help?
 

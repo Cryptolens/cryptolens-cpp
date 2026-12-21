@@ -1,5 +1,6 @@
 #pragma once
 
+#include <devolens/Key.hpp>
 #include <cryptolens/core.hpp>
 #include <cryptolens/Error.hpp>
 #ifdef CRYPTOLENS_TEST_NATIVE_RSA
@@ -31,7 +32,7 @@ struct Transport {
   bool offline = false;
   std::string model_version, format, fields, friendly_name, interval;
   std::string token, product_id, license_key, machine_code;
-  std::string endpoint;
+  std::string server, endpoint;
   bool sent_empty_code = false;
   struct Request {
     Transport& parent;
@@ -59,7 +60,8 @@ struct Transport {
       return parent.response;
     }
   };
-  Request post_request(cl::basic_Error&, const char*, const char* path) {
+  Request post_request(cl::basic_Error&, const char* host, const char* path) {
+    server = host;
     endpoint = path;
     sent_empty_code = false;
     token.clear();
@@ -97,6 +99,67 @@ const std::string unlimited_with_overdraft = key_fields +
 const std::string expired_overdraft = key_fields +
     R"("Expires":4102444800,"Block":false,"MaxNoOfMachines":0,)"
     R"("ActivatedMachines":[{"Mid":"floating-overdraft:Device","Time":1,"FloatingExpires":1}]})";
+
+// Run the same public operations with each signer and no network access.
+template<class TestSigner>
+void exercise_key_methods(const TestSigner& signer, const std::string& public_key)
+{
+  using devolens::Key;
+  devolens::Error error;
+  Transport http;
+  devolens::LicenseOptions options;
+  options.public_key = public_key;
+  options.server_url = "https://licenses.internal";
+  options.require_machine_match = true;
+
+  http.response = signer.sign(key_fields + R"("Block":true,"Expires":4102444800,"MaxNoOfMachines":1})");
+  auto details = Key::GetKey(error, http, "token", public_key, 42, "abc");
+  require(details && !error && details->get_block() && http.endpoint == "/api/key/GetKey" &&
+          http.token == "token" && http.product_id == "42" && http.license_key == "abc" &&
+          http.machine_code.empty() && !http.sent_empty_code && http.interval.empty(),
+          "GetKey inspects a blocked license without activating a device");
+  require(!Key::LoadFromString(error, details->to_string(), public_key, 42, "abc", "Device") &&
+          error.get_reason() == cl::errors::Main::KEY_BLOCKED, "Inspection cannot authorize a blocked license");
+  error.reset();
+
+  require(!Key::GetKey(error, http, "token", options, 42, "wrong") && error &&
+          http.server == options.server_url, "GetKey verifies the requested key on the configured server");
+  error.reset();
+
+  const int before = http.calls;
+  for (int interval : {0, -1}) {
+    require(!Key::ActivateFloating(error, http, "token", public_key, 42, "abc", "Device", interval) &&
+            error.get_reason() == cl::errors::Main::INCORRECT_INPUT_PARAMETER && http.calls == before,
+            "An invalid floating interval must not register a device");
+    error.reset();
+  }
+
+  http.response = signer.sign(key_fields + R"("Block":false,"Expires":4102444800,"MaxNoOfMachines":1,)"
+      R"("ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":4102444800}]})");
+  auto seat = Key::ActivateFloating(error, http, "", options, 42, "abc", "Device", 120);
+  require(seat && !error && http.calls == before + 1 && http.server == options.server_url &&
+          http.endpoint == "/api/key/Activate" && http.token.empty() && http.machine_code == "Device" &&
+          http.interval == "120", "ActivateFloating requests a seat from the configured server");
+
+  const auto saved = seat->to_string();
+  require(Key::LoadFromString(error, saved, options, 42, "abc", "Device", 120) && !error,
+          "LoadFromString verifies a saved floating seat");
+  require(!Key::LoadFromString(error, saved, options, 42, "abc", "Other", 120) && error,
+          "A saved seat belongs to its registered device");
+  error.reset();
+
+  require(!Key::LoadFromString(error, saved, options, 42, "abc", "Device") && error,
+          "A floating seat cannot be loaded as a node-locked activation");
+  error.reset();
+
+  http.response = signer.sign(key_fields + R"("Block":false,"Expires":4102444800,"MaxNoOfMachines":1,)"
+      R"("ActivatedMachines":[{"Mid":"floating:Device","Time":1,"FloatingExpires":1}]})");
+  require(!Key::ActivateFloating(error, http, "token", public_key, 42, "abc", "Device", 120) && error &&
+          http.calls == before + 2, "ActivateFloating rejects expired seats");
+  error.reset();
+  require(!Key::LoadFromString(error, http.response, public_key, 42, "abc", "Device", 120) && error,
+          "Loading cannot renew an expired seat");
+}
 
 #ifdef CRYPTOLENS_TEST_NATIVE_RSA
 // Use the platform RSA verifier and the normal validators. Only the HTTP request is simulated.

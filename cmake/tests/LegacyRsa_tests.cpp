@@ -1,4 +1,5 @@
 #include <devolens/Client.hpp>
+#include <cryptolens/LicenseServerMlDsa.hpp> // Compatibility include.
 #include "LicenseTestSupport.hpp"
 
 #include <iostream>
@@ -104,6 +105,8 @@ void exercise_rsa_api(const TestSigner& signer, const std::string& modulus, cons
 {
   const auto xml = "<RSAKeyValue><Modulus>" + modulus +
       "</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
+  exercise_key_methods(signer, xml);
+
   const auto claims = key_fields + R"("Block":false,"Expires":4891363200,"MaxNoOfMachines":1,)"
       R"("ActivatedMachines":[{"Mid":"Device","Time":1}]})";
   devolens::Error error;
@@ -117,11 +120,20 @@ void exercise_rsa_api(const TestSigner& signer, const std::string& modulus, cons
   require(!devolens::Key::Activate(error, "token", "invalid", 42, "abc", "Device") && error,
           "Default Key::Activate validates keys before sending a request");
   error.reset();
+  require(!devolens::Key::GetKey(error, "token", "invalid", 42, "abc") && error,
+          "Default Key::GetKey validates the public key before lookup");
+  error.reset();
+  require(!devolens::Key::ActivateFloating(error, "token", "invalid", 42, "abc", "Device", 120) && error,
+          "Default Key::ActivateFloating validates the public key before acquiring a seat");
+  error.reset();
 #endif
   auto license = devolens::Key::Activate(error, http, "token", xml, 42, "abc", "Device");
   require(license && !error && license->get_f1() && http.model_version == "3" && http.format.empty(),
           "Key::Activate uses signed RSA model 3");
   const auto saved = license->to_string();
+  require(devolens::Key::LoadFromString(error, saved, xml, 42, "abc", "Device") && !error,
+          "Key::LoadFromString reads a saved RSA activation");
+
   devolens::LicenseOptions options;
   options.public_key = pem;
   require(devolens::load_configured_license(error, options, saved, 42, "ABC", "Device") && !error,

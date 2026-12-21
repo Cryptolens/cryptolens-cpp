@@ -80,7 +80,7 @@ int main(int argc, char** argv) try
         throw std::runtime_error("Could not read activation file");
     }
 
-    auto license = devolens::load_configured_license(error, options, saved, product, key, machine);
+    auto license = devolens::Key::LoadFromString(error, saved, options, product, key, machine);
     if (error || !license) return rejected("Offline verification", error);
 
     std::cout << "License verified offline. Feature 1 is "

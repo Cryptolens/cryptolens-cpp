@@ -34,6 +34,15 @@ if (CRYPTOLENS_ENABLE_ML_DSA)
   add_test(NAME cryptolens_signed_license_tests COMMAND cryptolens_signed_license_tests)
 endif()
 
+# Exercise the public Key examples without credentials or network access.
+if (WIN32 OR (CURL_FOUND AND (OPENSSL_FOUND OR OpenSSL_FOUND)))
+  foreach(example offline-licensing air-gapped-floating)
+    add_executable(cryptolens_sample_${example} "../../examples/${example}/main.cpp")
+    target_link_libraries(cryptolens_sample_${example} PRIVATE cryptolens)
+    add_test(NAME cryptolens_sample_${example}_help COMMAND cryptolens_sample_${example} --help)
+  endforeach()
+endif()
+
 # Compile and link the activation examples without making any online requests.
 if (WIN32)
   foreach(name Activate External Floating Offline)

@@ -203,6 +203,8 @@ void exercise(bool ml)
   Signer signer(ml);
   devolens::LicenseOptions options;
   options.public_key = ml ? signer.compact : signer.pem;
+  exercise_key_methods(signer, options.public_key);
+
   devolens::Error error;
   cl::api::main api;
   Transport handler;
@@ -235,7 +237,8 @@ void exercise(bool ml)
           handler.license_key == "aBc" && handler.machine_code == "Device" &&
           (ml ? handler.format == "MLDsaV1" : handler.model_version == "3"),
           "Key::Activate forwards the supplied values and selects the signature algorithm");
-  auto restored = load(license->to_string(), "Device");
+  auto restored = devolens::Key::LoadFromString(
+      error, license->to_string(), options.public_key, 42, "ABC", "Device");
   require(restored && !error && restored->get_expires() == 4891363200ULL &&
           restored->get_activated_machines() && restored->get_activated_machines()->size() == 1 &&
           restored->get_activated_machines()->front().get_friendly_name() &&
