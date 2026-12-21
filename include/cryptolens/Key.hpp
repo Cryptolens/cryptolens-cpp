@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
-#include "LicenseServerMlDsa.hpp"
+#include "SignedLicense.hpp"
 
 namespace cryptolens_io {
 namespace latest {

@@ -165,7 +165,7 @@
     <ClCompile Include="..\src\cryptolens_internals.cpp" />
     <ClCompile Include="..\src\DataObject.cpp" />
     <ClCompile Include="..\src\Key.cpp" />
-    <ClCompile Include="..\src\LicenseServerMlDsa.cpp" />
+    <ClCompile Include="..\src\SignedLicense.cpp" />
     <ClCompile Include="..\src\LicenseKey.cpp" />
     <ClCompile Include="..\src\LicenseKeyChecker.cpp" />
     <ClCompile Include="..\src\LicenseKeyInformation.cpp" />
@@ -192,6 +192,7 @@
     <ClInclude Include="..\include\cryptolens\Error.hpp" />
     <ClInclude Include="..\include\cryptolens\Key.hpp" />
     <ClInclude Include="..\include\cryptolens\LicenseServerMlDsa.hpp" />
+    <ClInclude Include="..\include\cryptolens\SignedLicense.hpp" />
     <ClInclude Include="..\include\devolens\Key.hpp" />
     <ClInclude Include="..\include\devolens\Client.hpp" />
     <ClInclude Include="..\src\RsaPublicKey.hpp" />

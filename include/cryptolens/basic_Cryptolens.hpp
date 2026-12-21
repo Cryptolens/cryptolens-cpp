@@ -17,7 +17,7 @@
 #include "Message.hpp"
 #include "RawLicenseKey.hpp"
 #ifdef CRYPTOLENS_HAS_LICENSE_VERIFIER
-#include "LicenseServerMlDsa.hpp"
+#include "SignedLicense.hpp"
 #endif
 
 #ifdef CRYPTOLENS_INCLUDE_METHODS_WITHOUT_RESPONSE_PARSER

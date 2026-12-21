@@ -3,7 +3,7 @@
 #define NOMINMAX
 #endif
 
-#include "LicenseServerMlDsa.hpp"
+#include "SignedLicense.hpp"
 
 #include <climits>
 #include <cstdint>

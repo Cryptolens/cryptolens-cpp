@@ -27,7 +27,7 @@
     <ClCompile Include="..\src\Key.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\LicenseServerMlDsa.cpp">
+    <ClCompile Include="..\src\SignedLicense.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\src\LicenseKey.cpp">
@@ -99,6 +99,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\include\cryptolens\LicenseServerMlDsa.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\cryptolens\SignedLicense.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\include\devolens\Key.hpp">

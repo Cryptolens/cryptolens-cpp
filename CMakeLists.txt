@@ -84,7 +84,7 @@ endif()
 # The unified API uses the same RSA provider as the original platform client.
 # Keep custom-verifier builds possible on Unix without OpenSSL.
 if(WIN32 OR OPENSSL_FOUND OR OpenSSL_FOUND)
-  target_sources(cryptolens PRIVATE src/LicenseServerMlDsa.cpp)
+  target_sources(cryptolens PRIVATE src/SignedLicense.cpp)
   target_compile_definitions(cryptolens PUBLIC CRYPTOLENS_HAS_LICENSE_VERIFIER)
   if(NOT WIN32 AND NOT TARGET OpenSSL::Crypto)
     target_include_directories(cryptolens PUBLIC ${OPENSSL_INCLUDE_DIR})
