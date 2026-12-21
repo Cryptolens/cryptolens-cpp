@@ -185,6 +185,11 @@ Keep your RSA public key if you need to verify previously saved RSA licenses.
 
 ## Example Projects
 
+We've put together two examples that you can build and run with CMake.
+
+- [Offline license verification in C++](examples/offline-licensing/) - Activate a license once and verify it later without an internet connection.
+- [Floating licenses on an air-gapped network](examples/air-gapped-floating/) - Share three concurrent licenses across ten computers using a local License Server.
+
 <a id="cmake"></a>
 <a id="visual-studio"></a>
 <a id="library-overview"></a>
