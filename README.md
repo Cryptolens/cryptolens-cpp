@@ -1,8 +1,18 @@
-# Devolens C++ SDK
+# Devolens C++ SDK for Software Licensing
 
-The easiest way to verify a license key in your C++ application is to use `Key::Activate`.
+[![Build and tests](https://github.com/Cryptolens/cryptolens-cpp/actions/workflows/cpp.yml/badge.svg)](https://github.com/Cryptolens/cryptolens-cpp/actions/workflows/cpp.yml)
 
-> **Using the previous implementation?** If you're already using `set_modulus_base64` and `set_exponent_base64`, you can continue using them as before. We've kept the documentation and examples in a [separate guide](docs/legacy-rsa.md).
+[Devolens](https://devolens.com/) (formerly Cryptolens) helps you manage software licenses for your C++ applications on Windows, Linux and macOS.
+
+You can use the SDK to activate license keys, restrict a license to a specific number of computers and enable individual features depending on what your customer has purchased.
+
+For example, if your customer installs your application on ten computers but only needs to use three at a time, you can use [floating licenses](#floating-licenses).
+
+If your customers work without an internet connection, you can [verify a previously activated license offline](#offline-activation). For customers who operate entirely within an air-gapped network, you can also run a [License Server](#license-server) on their premises.
+
+We've included examples below to help you get started.
+
+**Already using Cryptolens?** You can continue using your existing RSA integration. We've kept the [original documentation and examples](docs/legacy-rsa.md) available if you're maintaining an existing application.
 
 [Installation](#installation) · [Key Verification](#key-verification) · [Offline Activation](#offline-activation) · [Floating Licenses](#floating-licenses) · [License Server](#license-server) · [Post-Quantum Cryptography](#post-quantum-cryptography) · [Example Projects](#example-projects)
 
@@ -195,3 +205,8 @@ If you're updating an existing application, please rebuild the SDK and your appl
 <a id="license-and-data-object-ids"></a>
 
 For custom HTTP requests, license lookup and 64-bit IDs, see the [C++ SDK guide](https://help.cryptolens.io/libraries/cpp).
+
+## Need help?
+
+If you're unsure how to handle licensing in your application, feel free to [get in touch with us](https://devolens.com/contact-us).
+
